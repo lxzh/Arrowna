@@ -1,0 +1,74 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createArrowFlight } from "../src/game/arrow-flight.ts";
+import type { Arrow, Point } from "../shared/game.ts";
+function points(d: string) {
+  return [...d.matchAll(/[ML](-?[\d.]+),(-?[\d.]+)/g)].map(
+    (m) => [Number(m[1]), Number(m[2])] as Point,
+  );
+}
+function length(ps: Point[]) {
+  return ps
+    .slice(1)
+    .reduce((l, p, i) => l + Math.hypot(p[0] - ps[i][0], p[1] - ps[i][1]), 0);
+}
+test("arrow body follows its own bends at constant length, then fully leaves the board", () => {
+  const a: Arrow = {
+      id: 0,
+      color: 0,
+      points: [
+        [0, 0],
+        [2, 0],
+        [2, 2],
+      ],
+    },
+    flight = createArrowFlight(a, 8);
+  const halfway = points(flight.frame(18).body);
+  assert.deepEqual(halfway[0], [54, 36]);
+  assert.deepEqual(halfway[1], [108, 36]);
+  assert.deepEqual(halfway.at(-1), [108, 126]);
+  for (let t = 0; t <= flight.travel; t += 3.7)
+    assert.ok(
+      Math.abs(length(points(flight.frame(t).body)) - flight.length) < 0.00001,
+    );
+  assert.ok(points(flight.frame(flight.travel).body).every((p) => p[1] > 324));
+  const short = createArrowFlight(
+    {
+      ...a,
+      points: [
+        [2, 1],
+        [2, 2],
+      ],
+    },
+    8,
+  );
+  assert.ok(flight.duration > short.duration);
+});
+test("all four exit directions carry the entire tail outside the viewport", () => {
+  const paths: Point[][] = [
+    [
+      [1, 1],
+      [2, 1],
+    ],
+    [
+      [2, 1],
+      [1, 1],
+    ],
+    [
+      [1, 1],
+      [1, 2],
+    ],
+    [
+      [1, 2],
+      [1, 1],
+    ],
+  ];
+  for (const path of paths) {
+    const flight = createArrowFlight({ id: 0, color: 0, points: path }, 8);
+    assert.ok(
+      points(flight.frame(flight.travel).body).every(
+        ([x, y]) => x < 0 || y < 0 || x > 324 || y > 324,
+      ),
+    );
+  }
+});

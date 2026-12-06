@@ -1,0 +1,276 @@
+{
+  "catalogVersion": 2,
+  "levels": 1000,
+  "previous": {
+    "arrowCount": {
+      "min": 15,
+      "average": 48.616,
+      "max": 90
+    },
+    "initialFreeRatio": {
+      "min": 0.18,
+      "average": 0.3998436838640417,
+      "max": 0.8181818181818182
+    },
+    "inwardRatio": {
+      "min": 0,
+      "average": 0.16987053940484365,
+      "max": 0.375
+    },
+    "dependencyDepth": {
+      "min": 2,
+      "average": 6.024,
+      "max": 12
+    },
+    "coverage": {
+      "min": 1,
+      "average": 1,
+      "max": 1
+    },
+    "turningRatio": {
+      "min": 0.34615384615384615,
+      "average": 0.5490634234620527,
+      "max": 0.7692307692307693
+    }
+  },
+  "current": {
+    "arrowCount": {
+      "min": 17,
+      "average": 35.827,
+      "max": 55
+    },
+    "initialFreeRatio": {
+      "min": 0.046511627906976744,
+      "average": 0.13739595487451914,
+      "max": 0.2
+    },
+    "inwardRatio": {
+      "min": 0.5,
+      "average": 0.6189085312074449,
+      "max": 0.8095238095238095
+    },
+    "dependencyDepth": {
+      "min": 10,
+      "average": 20.212,
+      "max": 30
+    },
+    "coverage": {
+      "min": 0.7222222222222222,
+      "average": 0.8068645781325323,
+      "max": 0.9236111111111112
+    },
+    "turningRatio": {
+      "min": 0.5789473684210527,
+      "average": 0.8119368794968781,
+      "max": 0.9761904761904762
+    }
+  },
+  "difficulty": [
+    {
+      "difficulty": 0,
+      "target": {
+        "maxInitialFreeRatio": 0.2,
+        "minInwardRatio": 0.5,
+        "minDependencyDepth": 9,
+        "minCoverage": 0.82
+      },
+      "metrics": {
+        "arrowCount": {
+          "min": 17,
+          "average": 25.75,
+          "max": 34
+        },
+        "initialFreeRatio": {
+          "min": 0.05263157894736842,
+          "average": 0.15193496444805743,
+          "max": 0.2
+        },
+        "inwardRatio": {
+          "min": 0.5,
+          "average": 0.6102877528125926,
+          "max": 0.8095238095238095
+        },
+        "dependencyDepth": {
+          "min": 10,
+          "average": 15.095,
+          "max": 23
+        },
+        "coverage": {
+          "min": 0.82,
+          "average": 0.8553383723599634,
+          "max": 0.9236111111111112
+        },
+        "turningRatio": {
+          "min": 0.5789473684210527,
+          "average": 0.7802151743761787,
+          "max": 0.9583333333333334
+        }
+      }
+    },
+    {
+      "difficulty": 1,
+      "target": {
+        "maxInitialFreeRatio": 0.18,
+        "minInwardRatio": 0.52,
+        "minDependencyDepth": 12,
+        "minCoverage": 0.8
+      },
+      "metrics": {
+        "arrowCount": {
+          "min": 21,
+          "average": 31.365,
+          "max": 40
+        },
+        "initialFreeRatio": {
+          "min": 0.06060606060606061,
+          "average": 0.1447262102880522,
+          "max": 0.1794871794871795
+        },
+        "inwardRatio": {
+          "min": 0.52,
+          "average": 0.615801057395375,
+          "max": 0.76
+        },
+        "dependencyDepth": {
+          "min": 12,
+          "average": 17.74,
+          "max": 26
+        },
+        "coverage": {
+          "min": 0.8010204081632653,
+          "average": 0.8337952885789425,
+          "max": 0.9236111111111112
+        },
+        "turningRatio": {
+          "min": 0.65,
+          "average": 0.8053727970180015,
+          "max": 0.9615384615384616
+        }
+      }
+    },
+    {
+      "difficulty": 2,
+      "target": {
+        "maxInitialFreeRatio": 0.17,
+        "minInwardRatio": 0.54,
+        "minDependencyDepth": 15,
+        "minCoverage": 0.77
+      },
+      "metrics": {
+        "arrowCount": {
+          "min": 26,
+          "average": 36.96,
+          "max": 49
+        },
+        "initialFreeRatio": {
+          "min": 0.05555555555555555,
+          "average": 0.13376393257058194,
+          "max": 0.16666666666666666
+        },
+        "inwardRatio": {
+          "min": 0.5405405405405406,
+          "average": 0.6166344664598229,
+          "max": 0.7586206896551724
+        },
+        "dependencyDepth": {
+          "min": 15,
+          "average": 20.735,
+          "max": 28
+        },
+        "coverage": {
+          "min": 0.7704081632653061,
+          "average": 0.8040486678004535,
+          "max": 0.9140625
+        },
+        "turningRatio": {
+          "min": 0.6136363636363636,
+          "average": 0.8155137717571328,
+          "max": 0.9705882352941176
+        }
+      }
+    },
+    {
+      "difficulty": 3,
+      "target": {
+        "maxInitialFreeRatio": 0.16,
+        "minInwardRatio": 0.56,
+        "minDependencyDepth": 18,
+        "minCoverage": 0.74
+      },
+      "metrics": {
+        "arrowCount": {
+          "min": 33,
+          "average": 42.51,
+          "max": 55
+        },
+        "initialFreeRatio": {
+          "min": 0.047619047619047616,
+          "average": 0.13163294442000364,
+          "max": 0.16
+        },
+        "inwardRatio": {
+          "min": 0.56,
+          "average": 0.6179943688442079,
+          "max": 0.7567567567567568
+        },
+        "dependencyDepth": {
+          "min": 18,
+          "average": 23.365,
+          "max": 30
+        },
+        "coverage": {
+          "min": 0.740484429065744,
+          "average": 0.7731313026640396,
+          "max": 0.88671875
+        },
+        "turningRatio": {
+          "min": 0.6842105263157895,
+          "average": 0.8287919874140219,
+          "max": 0.972972972972973
+        }
+      }
+    },
+    {
+      "difficulty": 4,
+      "target": {
+        "maxInitialFreeRatio": 0.15,
+        "minInwardRatio": 0.58,
+        "minDependencyDepth": 21,
+        "minCoverage": 0.72
+      },
+      "metrics": {
+        "arrowCount": {
+          "min": 34,
+          "average": 42.55,
+          "max": 51
+        },
+        "initialFreeRatio": {
+          "min": 0.046511627906976744,
+          "average": 0.12492172264589893,
+          "max": 0.15
+        },
+        "inwardRatio": {
+          "min": 0.5813953488372093,
+          "average": 0.6338250105252298,
+          "max": 0.8
+        },
+        "dependencyDepth": {
+          "min": 21,
+          "average": 24.125,
+          "max": 29
+        },
+        "coverage": {
+          "min": 0.7222222222222222,
+          "average": 0.7680092592592592,
+          "max": 0.8765432098765432
+        },
+        "turningRatio": {
+          "min": 0.6666666666666666,
+          "average": 0.829790666919051,
+          "max": 0.9761904761904762
+        }
+      }
+    }
+  ],
+  "generationAttempts": 32135
+}

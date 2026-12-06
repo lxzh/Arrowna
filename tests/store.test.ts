@@ -1,0 +1,362 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { CATALOG_VERSION } from "../shared/game.ts";
+import { solveLevel } from "../server/level-analysis.ts";
+// Exercise the actual client synchronization queue against deterministic responses.
+test("client batches rapid moves, retries offline data and detects revision conflicts", async () => {
+  const memory = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", {
+    value: {
+      getItem: (k: string) => memory.get(k) || null,
+      setItem: (k: string, v: string) => memory.set(k, v),
+      removeItem: (k: string) => memory.delete(k),
+    },
+    configurable: true,
+  });
+  Object.defineProperty(globalThis, "window", {
+    value: { localStorage: globalThis.localStorage },
+    configurable: true,
+  });
+  const { useGame } = await import("../src/store.ts");
+  const { getLevel } = await import("../server/catalog.ts");
+  const level = getLevel(1),
+    profile = {
+      id: "u1",
+      name: "Test",
+      username: "tester",
+      cycle: 1,
+      unlocked: 1,
+      joined: Date.now(),
+      completed: [],
+      active: null,
+      certificates: [],
+    };
+  let revision = 0,
+    serverTrace: unknown[] = [],
+    offline = false,
+    conflict = false;
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (_url: unknown, options?: RequestInit) => {
+    if (offline) throw Error("offline");
+    const body = JSON.parse(String(options?.body));
+    if (conflict) return Response.json({ error: "conflict" }, { status: 409 });
+    assert.equal(body.revision, revision);
+    assert.deepEqual(body.trace.slice(0, serverTrace.length), serverTrace);
+    serverTrace = body.trace;
+    revision++;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    return Response.json({ revision, profile });
+  }) as typeof fetch;
+  try {
+    useGame.setState({
+      profile,
+      level,
+      trace: [],
+      run: {
+        id: "r1",
+        owner: "u1",
+        level: 1,
+        trace: [],
+        revision: 0,
+        catalogVersion: CATALOG_VERSION,
+      },
+      sync: "saved",
+      busy: false,
+      paused: false,
+      deadline: Date.now() + 180000,
+      clockOffset: 0,
+      timedOut: false,
+    });
+    for (const id of solveLevel(level).slice(0, 4)) useGame.getState().act(id);
+    await useGame.getState().flush();
+    assert.equal(serverTrace.length, 4);
+    assert.equal(useGame.getState().sync, "saved");
+    offline = true;
+    useGame.getState().act(solveLevel(level)[4]);
+    await useGame.getState().flush();
+    assert.equal(useGame.getState().sync, "offline");
+    assert.equal(useGame.getState().run?.trace.length, 5);
+    assert.equal(
+      JSON.parse(memory.get("arrowna-v1")!).state.run.trace.length,
+      5,
+    );
+    offline = false;
+    await useGame.getState().flush();
+    assert.equal(useGame.getState().sync, "saved");
+    assert.equal(serverTrace.length, 5);
+    conflict = true;
+    useGame.getState().act(solveLevel(level)[5]);
+    await useGame.getState().flush();
+    assert.equal(useGame.getState().sync, "conflict");
+    assert.equal(useGame.getState().run?.trace.length, 6);
+    useGame.getState().act(solveLevel(level)[6]);
+    assert.equal(useGame.getState().run?.trace.length, 6);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("expired sessions retain local moves and re-login uploads them before resuming", async () => {
+  const { useGame } = await import("../src/store.ts");
+  const { getLevel } = await import("../server/catalog.ts");
+  const level = getLevel(1);
+  const profile = {
+    id: "u-expired",
+    username: "tester",
+    name: "Tester",
+    unlocked: 1,
+    cycle: 1,
+    joined: Date.now(),
+    completed: [],
+    certificates: [],
+    active: {
+      id: "r-expired",
+      level: 1,
+      trace: [] as number[],
+      revision: 0,
+      started: Date.now(),
+    },
+  };
+  const original = globalThis.fetch;
+  let expired = true,
+    saved: number[] = [];
+  globalThis.fetch = (async (url: unknown, options?: RequestInit) => {
+    const route = String(url).split("/api/")[1];
+    if (route === "save") {
+      if (expired)
+        return Response.json({ error: "请重新登录" }, { status: 401 });
+      const body = JSON.parse(String(options?.body));
+      saved = body.trace;
+      profile.active.trace = saved;
+      profile.active.revision = 1;
+      return Response.json({ revision: 1, profile });
+    }
+    if (route === "login") {
+      expired = false;
+      return Response.json(profile);
+    }
+    if (route.startsWith("level")) return Response.json(level);
+    if (route === "run")
+      return Response.json({
+        id: "r-expired",
+        trace: saved,
+        revision: 1,
+        started: profile.active.started,
+        serverNow: Date.now(),
+      });
+    throw Error(`Unexpected route ${route}`);
+  }) as typeof fetch;
+  try {
+    useGame.setState({
+      profile,
+      level,
+      trace: [],
+      run: {
+        id: "r-expired",
+        catalogVersion: CATALOG_VERSION,
+        owner: profile.id,
+        level: 1,
+        trace: [],
+        revision: 0,
+      },
+      sync: "saved",
+      busy: false,
+      paused: false,
+      deadline: Date.now() + 180000,
+      clockOffset: 0,
+      timedOut: false,
+    });
+    useGame.getState().act(solveLevel(level)[0]);
+    await useGame.getState().flush();
+    assert.equal(useGame.getState().profile, null);
+    assert.equal(useGame.getState().run?.trace.length, 1);
+    await useGame
+      .getState()
+      .authenticate("login", { username: "tester", password: "test-password" });
+    assert.deepEqual(saved, [solveLevel(level)[0]]);
+    assert.equal(useGame.getState().sync, "saved");
+    assert.equal(useGame.getState().trace.length, 1);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("dependent arrows clear immediately while save and exit animation may still be pending", async () => {
+  const { useGame } = await import("../src/store.ts");
+  const level = {
+    id: 1,
+    size: 3,
+    difficulty: 0,
+    arrows: [
+      {
+        id: 0,
+        color: 0,
+        points: [
+          [2, 1],
+          [2, 0],
+        ],
+      },
+      {
+        id: 1,
+        color: 1,
+        points: [
+          [0, 0],
+          [1, 0],
+        ],
+      },
+    ],
+  } as import("../shared/game.ts").Level;
+  const { canRemove, replay } = await import("../shared/game.ts");
+  assert.equal(canRemove(level, 1, []), false);
+  useGame.setState({
+    profile: null,
+    run: null,
+    level,
+    trace: [],
+    busy: false,
+    paused: false,
+    timedOut: false,
+    clockOffset: 0,
+    deadline: Date.now() + 180000,
+  });
+  useGame.getState().act(0);
+  assert.equal(
+    canRemove(level, 1, replay(level, useGame.getState().trace).removed),
+    true,
+  );
+  useGame.getState().act(1);
+  assert.ok(replay(level, useGame.getState().trace).done);
+});
+
+test("180-second deadline applies during pause, blocks boundary clicks, and survives guest reload", async () => {
+  const { useGame } = await import("../src/store.ts");
+  const { getLevel } = await import("../server/catalog.ts");
+  const original = Date.now,
+    fetchOriginal = globalThis.fetch;
+  let now = 1000000;
+  Date.now = () => now;
+  const level = getLevel(1);
+  globalThis.fetch = (async () => Response.json(level)) as typeof fetch;
+  try {
+    useGame.setState({
+      profile: null,
+      run: null,
+      level: null,
+      trace: [],
+      sync: "guest",
+      guestLevel: 1,
+      guestTrace: [],
+      guestStarted: null,
+      busy: false,
+      deadline: null,
+      clockOffset: 0,
+      timedOut: false,
+    });
+    await useGame.getState().load(1);
+    assert.equal(useGame.getState().deadline, 1180000);
+    now += 179999;
+    useGame.getState().tick();
+    assert.equal(useGame.getState().timedOut, false);
+    useGame.setState({ paused: true });
+    now++;
+    useGame.getState().tick();
+    assert.equal(useGame.getState().timedOut, true);
+    assert.equal(useGame.getState().paused, false);
+    useGame.getState().act(solveLevel(level)[0]);
+    assert.deepEqual(useGame.getState().trace, []);
+    await useGame.getState().load(1);
+    assert.equal(useGame.getState().deadline, 1180000);
+    assert.equal(useGame.getState().timedOut, true);
+    await useGame.getState().load(1, true);
+    assert.equal(useGame.getState().deadline, 1360000);
+    assert.equal(useGame.getState().timedOut, false);
+    // A delayed tick after a valid final click must not convert a win into a timeout.
+    for (const id of solveLevel(level)) useGame.getState().act(id);
+    now += 180001;
+    useGame.getState().tick();
+    assert.equal(useGame.getState().timedOut, false);
+  } finally {
+    Date.now = original;
+    globalThis.fetch = fetchOriginal;
+  }
+});
+
+test("rebuilt catalog never replays legacy guest or account arrow IDs on new puzzles", async () => {
+  const { useGame } = await import("../src/store.ts");
+  const { getLevel } = await import("../server/catalog.ts");
+  const original = globalThis.fetch,
+    now = Date.now();
+  let calls: string[] = [];
+  const profile = {
+    catalogVersion: CATALOG_VERSION,
+    id: "legacy-user",
+    username: "legacy",
+    name: "Test",
+    unlocked: 4,
+    cycle: 1,
+    joined: now,
+    completed: [{ level: 1, score: 100, stars: 3, elapsed: 2000 }],
+    active: null,
+    certificates: [],
+  };
+  globalThis.fetch = (async (url: unknown, options?: RequestInit) => {
+    const route = String(url).split("/api/")[1];
+    calls.push(route);
+    if (route === "me") return Response.json(profile);
+    if (route.startsWith("level"))
+      return Response.json(getLevel(Number(route.split("=")[1])));
+    if (route === "run") {
+      const body = JSON.parse(String(options?.body));
+      assert.equal(body.catalogVersion, CATALOG_VERSION);
+      return Response.json({
+        id: "new-run",
+        trace: [],
+        revision: 0,
+        started: now,
+        serverNow: now,
+      });
+    }
+    throw Error("Legacy progress must not be uploaded to the new catalog");
+  }) as typeof fetch;
+  try {
+    useGame.setState({
+      profile: null,
+      run: null,
+      level: null,
+      trace: [],
+      sync: "guest",
+      guestLevel: 1,
+      guestTrace: [99999],
+      guestCatalogVersion: 1,
+      guestStarted: now - 300000,
+      timedOut: false,
+      busy: false,
+    });
+    await useGame.getState().load(1);
+    assert.deepEqual(useGame.getState().trace, []);
+    assert.equal(useGame.getState().guestCatalogVersion, CATALOG_VERSION);
+    assert.equal(useGame.getState().timedOut, false);
+    calls = [];
+    useGame.setState({
+      profile: null,
+      run: {
+        id: "old-run",
+        owner: "legacy-user",
+        level: 4,
+        trace: [99999],
+        revision: 3,
+      },
+      trace: [],
+      sync: "offline",
+      busy: true,
+    });
+    await useGame.getState().hydrate();
+    assert.equal(useGame.getState().run?.id, "new-run");
+    assert.equal(useGame.getState().run?.catalogVersion, CATALOG_VERSION);
+    assert.deepEqual(useGame.getState().trace, []);
+    assert.equal(useGame.getState().profile?.unlocked, 4);
+    assert.ok(!calls.includes("save"));
+  } finally {
+    globalThis.fetch = original;
+  }
+});
