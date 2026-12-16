@@ -5,7 +5,7 @@
   "outputDirectory": "dist",
   "installCommand": "npm ci",
   "functions": {
-    "api/game.ts": { "maxDuration": 15, "includeFiles": "data/levels.json" }
+    "api/game.ts": { "maxDuration": 15, "includeFiles": "data/levels*.json" }
   },
   "rewrites": [
     { "source": "/api/:endpoint", "destination": "/api/game?route=:endpoint" }

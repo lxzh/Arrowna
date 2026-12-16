@@ -1,20 +1,28 @@
 import { direction, type Arrow, type Point } from "../../shared/game";
 export const CELL_SIZE = 36;
-export function arrowHeadPath(head: Point, [dx, dy]: Point) {
+export function arrowHeadPath(head: Point, [dx, dy]: Point, solid = false) {
   const [x, y] = head,
-    tip = 7.5;
+    tip = solid ? 15 : 7.5;
+  // On a dense board a small chevron closes up at phone resolution.
+  // Keep the triangle centered on its cell with space before the next path.
+  if (solid) {
+    const u = x - dx * tip,
+      v = y - dy * tip;
+    return `M${u - dy * 12},${v + dx * 12} L${x + dx * 8},${y + dy * 8} L${u + dy * 12},${v - dx * 12}Z`;
+  }
   return `M${x - dx * tip - dy * tip * 0.7},${y - dy * tip + dx * tip * 0.7} L${x + dx * 1.5},${y + dy * 1.5} L${x - dx * tip + dy * tip * 0.7},${y - dy * tip - dx * tip * 0.7}`;
 }
 export function polylinePath(points: Point[]) {
   return points.map(([x, y], i) => `${i ? "L" : "M"}${x},${y}`).join(" ");
 }
-export function createArrowFlight(arrow: Arrow, size: number) {
+export function createArrowFlight(arrow: Arrow, size: number, height = size) {
   const points = arrow.points.map(
     ([x, y]) => [x * CELL_SIZE + CELL_SIZE, y * CELL_SIZE + CELL_SIZE] as Point,
   );
   const heading = direction(arrow),
     head = points.at(-1)!,
-    edge = (size + 1) * CELL_SIZE;
+    // The tail must clear the actual edge even on portrait boards.
+    edge = ((heading[0] ? size : height) + 1) * CELL_SIZE;
   const exitDistance =
     (heading[0] > 0
       ? edge - head[0]
@@ -62,7 +70,7 @@ export function createArrowFlight(arrow: Arrow, size: number) {
       ];
       return {
         body: polylinePath(body),
-        head: arrowHeadPath(pointAt(tip), heading),
+        head: arrowHeadPath(pointAt(tip), heading, height !== size),
       };
     },
   };

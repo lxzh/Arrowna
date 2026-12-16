@@ -28,6 +28,8 @@ import {
   CloudUpload,
   Volume2,
   VolumeX,
+  ZoomIn,
+  ZoomOut,
   Maximize2,
   Minimize2,
   HelpCircle,
@@ -57,14 +59,16 @@ import {
   available,
   canRemove,
   COLORS,
-  DIFFICULTIES,
+  TIERS,
+  roundDuration,
+  isTier,
   direction,
   replay,
   scoreFor,
   type Level,
   type Arrow,
 } from "../shared/game";
-import { request, type Rank } from "./api";
+import { tierRoute, request, type Rank } from "./api";
 import { Dialog } from "./components/ui/Dialog";
 import { Button } from "./components/ui/Button";
 import { downloadCertificate } from "./certificate";
@@ -257,6 +261,7 @@ export default function App() {
     [wrong, setWrong] = useState<number | null>(null),
     [toast, setToast] = useState(""),
     [now, setNow] = useState(Date.now()),
+    [zoomed, setZoomed] = useState(false),
     [fullscreen, setFullscreen] = useState(false),
     [flightPending, setFlightPending] = useState(false),
     [resultDismissed, setResultDismissed] = useState(false);
@@ -270,7 +275,7 @@ export default function App() {
   }, [game.level, game.trace]);
   const secondsLeft =
     game.deadline === null
-      ? 180
+      ? roundDuration(game.tier) / 1000
       : Math.max(
           0,
           Math.ceil(
@@ -282,24 +287,49 @@ export default function App() {
     ? game.level.arrows.length - (state?.removed.length || 0)
     : 0;
   const cleared =
-    game.profile?.completed.length || Math.max(0, game.guestLevel - 1);
-  const unlocked =
-    game.profile?.unlocked ||
-    Math.min(1000, game.guestLevel + (state?.done ? 1 : 0));
+    game.profile?.completed.length ??
+    Math.max(
+      game.guestCleared,
+      game.guestLevel - 1,
+      state?.done ? game.guestLevel : 0,
+    );
+  const unlocked = game.profile?.unlocked || Math.min(1000, cleared + 1);
   const totalScore =
     game.profile?.completed.reduce((a, b) => a + b.score, 0) || 0;
   const myRank = rankings.findIndex((r) => r.id === game.profile?.id) + 1;
+  // Keep switching available even after a timeout or the third mistake.
+  const tierPicker = (
+    <div className="tier-picker" role="group" aria-label="选择难度">
+      {TIERS.map((label, index) => (
+        <button
+          key={label}
+          aria-pressed={game.tier === index}
+          disabled={game.busy}
+          onClick={() => {
+            if (isTier(index)) safe(() => game.switchTier(index));
+          }}
+        >
+          {label}
+          {isTier(index) && <small>{time(roundDuration(index) / 1000)}</small>}
+        </button>
+      ))}
+    </div>
+  );
   const safe = (operation: () => Promise<unknown>) =>
     void operation().catch((e) =>
       setToast(e instanceof Error ? e.message : "操作失败，请重试"),
     );
   async function refreshRanks() {
+    // A slow response from the previous tier must not replace this ranking.
+    const tier = useGame.getState().tier;
     try {
-      setRankings(await request<Rank[]>("leaderboard"));
+      const rows = await request<Rank[]>(tierRoute("leaderboard", tier));
+      if (useGame.getState().tier !== tier) return;
+      setRankings(rows);
       setRankError(false);
       setRankTime(new Date());
     } catch {
-      setRankError(true);
+      if (useGame.getState().tier === tier) setRankError(true);
     }
   }
   useEffect(() => {
@@ -307,7 +337,6 @@ export default function App() {
       initialized = true;
       void useGame.getState().hydrate();
     }
-    void refreshRanks();
     const interval = setInterval(() => {
       if (!document.hidden) {
         void refreshRanks();
@@ -340,10 +369,19 @@ export default function App() {
     };
   }, []);
   useEffect(() => {
+    setRankings([]);
+    setRankTime(null);
+    setRankError(false);
+    void refreshRanks();
+    setChapter(Math.floor((Math.min(unlocked, 1000) - 1) / 100));
+  }, [game.tier]);
+  useEffect(() => {
+    setZoomed(false);
+    setWrong(null);
     setResultDismissed(false);
     setFlightPending(false);
     setHint(null);
-  }, [game.level?.id, game.run?.id]);
+  }, [game.tier, game.level?.id, game.run?.id]);
   useEffect(() => {
     if (state?.done && !game.timedOut) {
       if (game.sound) sound("win");
@@ -424,23 +462,23 @@ export default function App() {
     if (!game.level || !state) return;
     const canvas = document.createElement("canvas");
     canvas.width = 1000;
-    canvas.height = 1160;
+    // Keep the same cell pitch on both axes in exported portraits.
+    const unit = 800 / (game.level.size - 1);
+    const extraHeight = Math.round(
+      ((game.level.height ?? game.level.size) - game.level.size) * unit,
+    );
+    canvas.height = 1160 + extraHeight;
     const c = canvas.getContext("2d")!;
     c.fillStyle = "#f6f6ef";
-    c.fillRect(0, 0, 1000, 1160);
+    c.fillRect(0, 0, 1000, canvas.height);
     c.fillStyle = "#22675b";
     c.font = "bold 42px sans-serif";
     c.fillText("↗ arrowna.", 65, 85);
     c.fillStyle = "#7d897e";
     c.font = "24px sans-serif";
-    c.fillText(
-      `第 ${game.level.id} / 1000 关 · ${DIFFICULTIES[game.level.difficulty]}`,
-      65,
-      140,
-    );
+    c.fillText(`第 ${game.level.id} / 1000 关 · ${TIERS[game.tier]}`, 65, 140);
     c.fillStyle = "#fff";
-    c.fillRect(50, 180, 900, 900);
-    const unit = 800 / (game.level.size - 1);
+    c.fillRect(50, 180, 900, 900 + extraHeight);
     for (const a of game.level.arrows.filter(
       (a) => !state.removed.includes(a.id),
     )) {
@@ -448,16 +486,34 @@ export default function App() {
       c.beginPath();
       ps.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y)));
       c.strokeStyle = COLORS[a.color];
-      c.lineWidth = 9;
+      c.lineWidth = Math.min(9, unit * 0.22);
       c.lineCap = "round";
       c.lineJoin = "round";
       c.stroke();
       const [dx, dy] = direction(a),
         h = ps.at(-1)!;
       c.beginPath();
-      c.moveTo(h[0] - dx * 14 - dy * 10, h[1] - dy * 14 + dx * 10);
+      // Match the filled portrait markers in the shared board screenshot.
+      if (game.level.height) {
+        const u = h[0] - dx * unit * 0.42,
+          v = h[1] - dy * unit * 0.42;
+        c.moveTo(u - (dy * unit) / 3, v + (dx * unit) / 3);
+        c.lineTo(h[0] + dx * unit * 0.22, h[1] + dy * unit * 0.22);
+        c.lineTo(u + (dy * unit) / 3, v - (dx * unit) / 3);
+        c.fillStyle = COLORS[a.color];
+        c.fill();
+        continue;
+      }
+      const tip = Math.min(14, unit * 0.32);
+      c.moveTo(
+        h[0] - dx * tip - dy * tip * 0.7,
+        h[1] - dy * tip + dx * tip * 0.7,
+      );
       c.lineTo(h[0] + dx * 2, h[1] + dy * 2);
-      c.lineTo(h[0] - dx * 14 + dy * 10, h[1] - dy * 14 - dx * 10);
+      c.lineTo(
+        h[0] - dx * tip + dy * tip * 0.7,
+        h[1] - dy * tip - dx * tip * 0.7,
+      );
       c.stroke();
     }
     c.fillStyle = "#7d897e";
@@ -465,10 +521,10 @@ export default function App() {
     c.fillText(
       `已消除 ${state.removed.length}/${game.level.arrows.length} · 给思绪一点留白`,
       65,
-      1125,
+      1125 + extraHeight,
     );
     const a = document.createElement("a");
-    a.download = `Arrowna-第${game.level.id}关.png`;
+    a.download = `Arrowna-${TIERS[game.tier]}-第${game.level.id}关.png`;
     a.href = canvas.toDataURL("image/png");
     a.click();
     setToast("游戏截图已保存");
@@ -577,18 +633,15 @@ export default function App() {
               </h1>
               <p>
                 {page === "play"
-                  ? "跟随箭头的方向，解开眼前的小小迷局。"
+                  ? "各难度独立保存，切换后本局继续计时。"
                   : page === "levels"
-                    ? "全新 1000 关，朝内箭头、交错折线，层层找到突破口。"
+                    ? "每个难度各有 1000 关，进度独立保存。"
                     : page === "ranking"
                       ? "每一次突破都值得被看见。各自挑战，共享精彩。"
                       : "记录每一个小小的突破，收集属于你的成就。"}
               </p>
             </div>
-            <div className="heading-badge">
-              <Leaf size={17} />
-              <span>3 分钟，专注眼前的小挑战</span>
-            </div>
+            {tierPicker}
           </div>
           {game.error && (
             <div className="notice" role="status">
@@ -627,7 +680,7 @@ export default function App() {
                           className={`difficulty diff-${game.level?.difficulty || 0}`}
                         >
                           <i />
-                          {DIFFICULTIES[game.level?.difficulty || 0]}
+                          {TIERS[game.tier]}
                         </span>
                       </h2>
                     </div>
@@ -654,9 +707,18 @@ export default function App() {
                 </div>
                 <div className="game-subline">
                   <span>
-                    <span className="tiny-dot" /> 点击畅通的箭头，让它自由飞出
+                    <span className="tiny-dot" />{" "}
+                    {zoomed ? "滑动查看棋盘" : "点击畅通的箭头，让它自由飞出"}
                   </span>
                   <div>
+                    {game.tier >= 1 && (
+                      <IconButton
+                        label={zoomed ? "还原棋盘" : "放大棋盘"}
+                        onClick={() => setZoomed(!zoomed)}
+                      >
+                        {zoomed ? <ZoomOut size={17} /> : <ZoomIn size={17} />}
+                      </IconButton>
+                    )}
                     <IconButton
                       label={game.sound ? "关闭音效" : "开启音效"}
                       onClick={game.setSound}
@@ -694,62 +756,71 @@ export default function App() {
                     </IconButton>
                   </div>
                 </div>
-                <div className={`board-wrap ${game.paused ? "is-paused" : ""}`}>
+                <div
+                  className={`board-wrap ${game.level?.height ? "portrait" : ""} ${game.paused ? "is-paused" : ""}`}
+                >
                   <div className="board-corner corner-tl" />
                   <div className="board-corner corner-tr" />
                   <div className="board-corner corner-bl" />
                   <div className="board-corner corner-br" />
                   {game.level && (
-                    <svg
-                      className="game-board"
-                      viewBox={`0 0 ${(game.level.size + 1) * 36} ${(game.level.size + 1) * 36}`}
-                      aria-label={`第 ${game.level.id} 关箭头棋盘`}
-                      style={{
-                        pointerEvents:
-                          game.busy ||
-                          game.paused ||
-                          game.timedOut ||
-                          state?.mistakes === 3
-                            ? "none"
-                            : "auto",
-                      }}
+                    <div
+                      className={
+                        zoomed ? "board-viewport enlarged" : "board-viewport"
+                      }
+                      key={`${game.tier}-${game.level.id}`}
                     >
-                      <defs>
-                        <pattern
-                          id="dots"
-                          width="36"
-                          height="36"
-                          patternUnits="userSpaceOnUse"
-                        >
-                          <circle cx="0" cy="0" r="1.2" fill="#e5e9e0" />
-                        </pattern>
-                      </defs>
-                      <rect
-                        x="18"
-                        y="18"
-                        width={game.level.size * 36}
-                        height={game.level.size * 36}
-                        fill="url(#dots)"
-                      />
-                      <AnimatePresence
-                        onExitComplete={() => setFlightPending(false)}
-                        key={`${game.level.id}-${game.run?.id || game.guestStarted}`}
+                      <svg
+                        className="game-board"
+                        viewBox={`0 0 ${(game.level.size + 1) * 36} ${((game.level.height ?? game.level.size) + 1) * 36}`}
+                        aria-label={`第 ${game.level.id} 关箭头棋盘`}
+                        style={{
+                          pointerEvents:
+                            game.busy ||
+                            game.paused ||
+                            game.timedOut ||
+                            state?.mistakes === 3
+                              ? "none"
+                              : "auto",
+                        }}
                       >
-                        {game.level.arrows
-                          .filter((a) => !state?.removed.includes(a.id))
-                          .map((a) => (
-                            <ArrowPath
-                              key={`${game.level!.id}-${a.id}`}
-                              arrow={a}
-                              level={game.level!}
-                              remove={remove}
-                              highlight={hint === a.id}
-                              wrong={wrong === a.id}
-                              reduced={reduced}
-                            />
-                          ))}
-                      </AnimatePresence>
-                    </svg>
+                        <defs>
+                          <pattern
+                            id="dots"
+                            width="36"
+                            height="36"
+                            patternUnits="userSpaceOnUse"
+                          >
+                            <circle cx="0" cy="0" r="1.2" fill="#e5e9e0" />
+                          </pattern>
+                        </defs>
+                        <rect
+                          x="18"
+                          y="18"
+                          width={game.level.size * 36}
+                          height={(game.level.height ?? game.level.size) * 36}
+                          fill="url(#dots)"
+                        />
+                        <AnimatePresence
+                          onExitComplete={() => setFlightPending(false)}
+                          key={`${game.level.id}-${game.run?.id || game.guestStarted}`}
+                        >
+                          {game.level.arrows
+                            .filter((a) => !state?.removed.includes(a.id))
+                            .map((a) => (
+                              <ArrowPath
+                                key={`${game.level!.id}-${a.id}`}
+                                arrow={a}
+                                level={game.level!}
+                                remove={remove}
+                                highlight={hint === a.id}
+                                wrong={wrong === a.id}
+                                reduced={reduced}
+                              />
+                            ))}
+                        </AnimatePresence>
+                      </svg>
+                    </div>
                   )}
                   {game.busy && (
                     <div className="board-overlay">
@@ -772,7 +843,7 @@ export default function App() {
                         <Pause size={28} />
                       </span>
                       <h3>休息一下，也很好。</h3>
-                      <p>暂停时倒计时仍继续，记得在 3 分钟内完成。</p>
+                      <p>暂停期间仍会计时。</p>
                       <Button
                         onClick={() => useGame.setState({ paused: false })}
                       >
@@ -1066,7 +1137,7 @@ export default function App() {
                     completed = game.profile?.completed.find(
                       (c) => c.level === id,
                     ),
-                    done = !!completed || (!game.profile && id < unlocked),
+                    done = !!completed || (!game.profile && id <= cleared),
                     locked = id > unlocked;
                   return (
                     <button
@@ -1302,7 +1373,7 @@ export default function App() {
                   <p>
                     以耐心与智慧，让每一支箭头自由。
                     <br />
-                    完成全部 1000 关，领取你的专属证书。
+                    完成{TIERS[game.tier]}全部 1000 关，领取你的专属证书。
                   </p>
                   <span className="certificate-seal">
                     1000<small>LEVELS</small>
@@ -1320,7 +1391,9 @@ export default function App() {
                       {game.profile.certificates.map((c) => (
                         <button
                           key={c.id}
-                          onClick={() => safe(() => downloadCertificate(c))}
+                          onClick={() =>
+                            safe(() => downloadCertificate(c, game.tier))
+                          }
                         >
                           <Award size={17} />
                           <span>
@@ -1434,7 +1507,7 @@ export default function App() {
               {
                 n: "03",
                 title: "慢慢来，别着急",
-                desc: "每局限时 3 分钟，有 3 次机会。暂停和离线也计时，点错扣一颗心；提示会高亮可消除箭头，撤销可找回上一步。提示不消耗生命，但会影响积分与星级。",
+                desc: "每局有 3 次机会，时限随难度变化。暂停和离线也计时，点错扣一颗心；提示会高亮可消除箭头，撤销可找回上一步。提示不消耗生命，但会影响积分与星级。",
               },
             ].map((x) => (
               <div className="help-step" key={x.n}>
@@ -1648,7 +1721,7 @@ export default function App() {
         }
         description={
           game.timedOut
-            ? "本局 3 分钟已结束，重新开始即可再次挑战。"
+            ? "本局时间已到，重新开始即可再次挑战。"
             : "有时答案就在下一次尝试。准备好再来一次了吗？"
         }
       >
@@ -1656,7 +1729,7 @@ export default function App() {
           {game.timedOut ? <Timer size={44} /> : <Heart size={44} />}
           <p>
             {game.timedOut
-              ? "未在时限内通关，本局不计分；重新开始恢复 3 分钟和 3 颗心。"
+              ? "未在时限内通关，本局不计分；重新开始后恢复全部时间和 3 颗心。"
               : "本关机会已用完，重新开始即可恢复 3 颗心。"}
           </p>
           <Button
@@ -1669,6 +1742,7 @@ export default function App() {
             <RotateCcw size={17} />
             再试一次
           </Button>
+          {tierPicker}
         </div>
       </Dialog>
       <AnimatePresence>

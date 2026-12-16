@@ -1,14 +1,39 @@
 import levels from "../data/levels.json" with { type: "json" };
-import { CATALOG_VERSION, TOTAL_LEVELS, type Level } from "../shared/game.ts";
-export const catalog = levels as Level[];
+import { readFileSync } from "node:fs";
+import {
+  CATALOG_VERSION,
+  compatibleCatalog,
+  TOTAL_LEVELS,
+  TIERS,
+  type Tier,
+  type Level,
+} from "../shared/game.ts";
+
+// Preserve the original public catalog and 1-based IDs within each tier.
+export const catalog = (levels as Level[]).map((level) =>
+  compatibleCatalog(level.version, 0)
+    ? { ...level, version: CATALOG_VERSION }
+    : level,
+);
+// Parse the large portrait catalog as data, avoiding millions of TypeScript
+// syntax nodes during compilation. The deployment includes both JSON files.
+const extra = JSON.parse(
+  readFileSync(new URL("../data/levels-extra.json", import.meta.url), "utf8"),
+) as Level[][];
+export const catalogs: Level[][] = [catalog, ...extra];
 if (
-  catalog.length !== TOTAL_LEVELS ||
-  catalog.some(
-    (level, i) => level.id !== i + 1 || level.version !== CATALOG_VERSION,
+  catalogs.length !== TIERS.length ||
+  catalogs.some(
+    (items) =>
+      items.length !== TOTAL_LEVELS ||
+      items.some(
+        (level, i) => level.id !== i + 1 || level.version !== CATALOG_VERSION,
+      ),
   )
 )
   throw Error("关卡库版本或数量不匹配，请重新生成并完整部署");
-export function getLevel(id: number) {
-  if (!Number.isInteger(id) || id < 1 || id > 1000) throw Error("关卡不存在");
-  return catalog[id - 1];
+export function getLevel(id: number, tier: Tier = 0) {
+  if (!Number.isInteger(id) || id < 1 || id > TOTAL_LEVELS || !catalogs[tier])
+    throw Error("关卡不存在");
+  return catalogs[tier][id - 1];
 }

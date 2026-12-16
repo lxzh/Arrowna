@@ -1,5 +1,6 @@
+import { TIERS, type Tier } from "../shared/game";
 import type { Certificate } from "./api";
-export async function downloadCertificate(c: Certificate) {
+export async function downloadCertificate(c: Certificate, tier: Tier) {
   const canvas = document.createElement("canvas");
   canvas.width = 1800;
   canvas.height = 1280;
@@ -34,7 +35,11 @@ export async function downloadCertificate(c: Certificate) {
   ctx.stroke();
   ctx.fillStyle = "#63736a";
   ctx.font = "28px sans-serif";
-  ctx.fillText(`已完成第 ${c.cycle} 次旅程的全部 1000 个关卡`, 900, 780);
+  ctx.fillText(
+    `已完成${TIERS[tier]}第 ${c.cycle} 次旅程的全部 1000 个关卡`,
+    900,
+    780,
+  );
   ctx.fillText("以耐心与智慧，让每一支箭头自由。", 900, 832);
   ctx.font = "23px sans-serif";
   ctx.fillText(
@@ -54,7 +59,7 @@ export async function downloadCertificate(c: Certificate) {
   const url = URL.createObjectURL(blob),
     a = document.createElement("a");
   a.href = url;
-  a.download = `Arrowna-通关证书-${c.cycle}.png`;
+  a.download = `Arrowna-${TIERS[tier]}-通关证书-${c.cycle}.png`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

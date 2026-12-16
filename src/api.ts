@@ -1,4 +1,4 @@
-import type { Action, Level } from "../shared/game";
+import type { Action, Level, Tier } from "../shared/game";
 export type Certificate = {
   id: string;
   name: string;
@@ -51,4 +51,10 @@ export async function request<T>(route: string, body?: unknown): Promise<T> {
     throw new ApiError(response.status, data.error || "连接服务失败");
   return data;
 }
-export const getLevel = (id: number) => request<Level>(`level?id=${id}`);
+// Unqualified routes remain compatible with the original beginner save.
+export function tierRoute(route: string, tier: Tier) {
+  if (!tier) return route;
+  return `${route}${route.includes("?") ? "&" : "?"}tier=${tier}`;
+}
+export const getLevel = (id: number, tier: Tier = 0) =>
+  request<Level>(tierRoute(`level?id=${id}`, tier));

@@ -93,3 +93,131 @@ test("round expires exactly at 180 seconds", async () => {
   assert.equal(roundExpired(1000, 180999), false);
   assert.equal(roundExpired(1000, 181000), true);
 });
+
+test("every extra tier meets its opening, depth, area and arrow budgets", async () => {
+  const { catalogs } = await import("../server/catalog.ts");
+  const { tierTarget } = await import("../server/level-quality.ts");
+  const layouts = new Set<string>();
+  for (const [tier, levels] of catalogs.entries()) {
+    for (const level of levels) {
+      // Ignore color and serialization order when looking for repeated puzzles.
+      const key = level.arrows
+        .map((a) => JSON.stringify(a.points))
+        .sort()
+        .join("|");
+      assert.ok(!layouts.has(key));
+      layouts.add(key);
+      if (!tier) continue;
+      const target = tierTarget(tier, level.difficulty);
+      const m = analyzeLevel(level);
+      assert.equal(level.size, target.size);
+      assert.equal(level.height, target.height);
+      assert.equal(m.openingMoves, target.openings);
+      assert.ok(
+        m.arrowCount >= target.minArrows && m.arrowCount <= target.maxArrows,
+      );
+      assert.ok(
+        m.dependencyDepth >= target.minDepth &&
+          m.dependencyDepth <= target.maxDepth,
+      );
+      assert.ok(
+        m.inwardRatio >= target.minInward &&
+          m.coverage >= target.minCoverage &&
+          m.turningRatio >= target.minTurning,
+      );
+      // The nearest available choice is evaluated on final, shuffled IDs.
+      assert.ok(
+        m.longestLocalRun <= target.maxRun &&
+          m.longestCloseRun <= target.maxRun,
+      );
+      assert.ok(
+        m.farRatio >= target.minFar && m.remoteRatio >= target.minRemote,
+      );
+      // A wave per arrow proves there are no branches even late in the puzzle.
+      if (tier === 3) {
+        assert.equal(m.dependencyDepth, m.arrowCount);
+        assert.ok(m.longestWinding <= 14 && m.longestStraight <= 6);
+        // Independently check each five-move window on the only legal path.
+        // A change of quadrant alone would not guarantee a meaningful jump.
+        const heads = m.solution.map((id) => level.arrows[id].points.at(-1)!);
+        for (let i = 4; i < heads.length; i++) {
+          const window = heads.slice(i - 4, i + 1);
+          const xs = window.map(([x]) => x),
+            ys = window.map(([, y]) => y);
+          assert.ok(
+            Math.max(...xs) - Math.min(...xs) > level.size / 4 ||
+              Math.max(...ys) - Math.min(...ys) > level.height! / 4,
+          );
+        }
+      }
+      const cells = new Set<number>();
+      for (const arrow of level.arrows) {
+        for (const [i, [x, y]] of arrow.points.entries()) {
+          assert.ok(
+            Number.isInteger(x) &&
+              Number.isInteger(y) &&
+              x >= 0 &&
+              y >= 0 &&
+              x < level.size &&
+              y < (level.height ?? level.size),
+          );
+          const cell = y * level.size + x;
+          assert.ok(!cells.has(cell));
+          cells.add(cell);
+          if (i) {
+            const [u, v] = arrow.points[i - 1];
+            assert.equal(Math.abs(x - u) + Math.abs(y - v), 1);
+          }
+        }
+      }
+      assert.ok(replay(level, m.solution).done);
+    }
+  }
+  assert.equal(layouts.size, 4000);
+});
+
+test("each tier expires at its exact deadline", async () => {
+  const { roundExpired, roundDuration } = await import("../shared/game.ts");
+  const seconds = [180, 270, 330, 420];
+  for (const tier of [0, 1, 2, 3] as const) {
+    const duration = seconds[tier] * 1000;
+    assert.equal(roundDuration(tier), duration);
+    assert.equal(roundExpired(1000, 999 + duration, tier), false);
+    assert.equal(roundExpired(1000, 1000 + duration, tier), true);
+  }
+});
+
+test("a local chain crossing a quadrant boundary still counts as a streak", () => {
+  // All heads point right, with the rightmost one as the only initial exit.
+  // A fixed quadrant partition would split this sequence in the middle.
+  const board = {
+    id: 1,
+    size: 40,
+    difficulty: 0,
+    arrows: [16, 18, 20, 22, 24].map((x, id) => ({
+      id,
+      color: 0,
+      points: [
+        [x - 1, 10],
+        [x, 10],
+      ] as [number, number][],
+    })),
+  };
+  const m = analyzeLevel(board);
+  assert.equal(m.longestLocalRun, 5);
+  assert.equal(m.longestCloseRun, 5);
+  assert.equal(m.farRatio, 0);
+  assert.equal(m.remoteRatio, 0);
+  // A distant head beside a disappearing tail is a weaker clue to search for.
+  const remote = { ...board, arrows: board.arrows.slice(0, 2) };
+  remote.arrows[1].points = [
+    [15, 11],
+    [16, 11],
+    ...Array.from({ length: 16 }, (_, i) => [17 + i, 11] as [number, number]),
+    [32, 10],
+    [33, 10],
+  ];
+  const adjacent = analyzeLevel(remote);
+  assert.equal(adjacent.farRatio, 1);
+  assert.equal(adjacent.remoteRatio, 0);
+});

@@ -70,3 +70,55 @@ test("catalog upgrade abandons only old unfinished traces and is safe to repeat"
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("tier migration preserves a live v2 board and a certificate from the old schema", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "arrowna-slots-"));
+  const db = database(`file:${join(dir, "legacy.db")}`);
+  try {
+    // The old inline certificate key disallowed matching cycle numbers.
+    // Populate the original tables before running any new initialization.
+    await db.executeMultiple(`
+      CREATE TABLE users(id TEXT PRIMARY KEY,username TEXT,display_name TEXT,password TEXT,unlocked INTEGER,cycle INTEGER,created_at INTEGER);
+      INSERT INTO users VALUES('u','legacy','玩家','hash',42,2,10);
+      CREATE TABLE runs(id TEXT PRIMARY KEY,user_id TEXT,level INTEGER,cycle INTEGER,trace TEXT,revision INTEGER,finished INTEGER,started_at INTEGER,elapsed INTEGER,score INTEGER,stars INTEGER,updated_at INTEGER);
+      INSERT INTO runs VALUES('r','u',42,2,'[5]',1,0,1234,0,0,0,1240);
+      CREATE TABLE certificates(id TEXT PRIMARY KEY,user_id TEXT,cycle INTEGER,name TEXT,issued_at INTEGER,UNIQUE(user_id,cycle));
+      INSERT INTO certificates VALUES('c','u',1,'玩家',100);
+      CREATE TABLE catalog_state(id INTEGER PRIMARY KEY,version INTEGER);
+      INSERT INTO catalog_state VALUES(1,2);
+    `);
+    await initialize(db);
+    await initialize(db);
+    const run = (await db.execute("SELECT * FROM runs WHERE id='r'")).rows[0];
+    assert.equal(run.tier, 0);
+    assert.equal(run.started_at, 1234);
+    assert.equal(run.trace, "[5]");
+    assert.equal(run.finished, 0);
+    // Simulate an existing four-tier installation with active runs sharing
+    // a level number. Only traces on the rebuilt boards must be retired.
+    await db.executeMultiple(`
+      UPDATE catalog_state SET version=2;
+      INSERT INTO runs(id,user_id,tier,level,cycle,trace,finished,started_at,updated_at)
+        VALUES('h','u',3,42,2,'[5]',0,1234,1240),('m','u',1,41,2,'[6]',1,1234,1240);
+    `);
+    await initialize(db);
+    const rows = (await db.execute("SELECT id,finished FROM runs ORDER BY id"))
+      .rows;
+    assert.deepEqual(
+      rows.map((row) => [row.id, row.finished]),
+      [
+        ["h", -1],
+        ["m", 1],
+        ["r", 0],
+      ],
+    );
+    await db.execute("INSERT INTO certificates VALUES('d','u',1,'玩家',200,3)");
+    assert.equal(
+      (await db.execute("SELECT id FROM certificates WHERE tier=0")).rows[0].id,
+      "c",
+    );
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

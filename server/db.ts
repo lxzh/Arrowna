@@ -2,7 +2,7 @@ import { createClient, type Client } from "@libsql/client";
 import { mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { cloudConfig } from "./config.ts";
-import { CATALOG_VERSION } from "../shared/game.ts";
+import { CATALOG_VERSION, compatibleCatalog } from "../shared/game.ts";
 export function database(url?: string) {
   const cloud = url ? null : cloudConfig();
   if (!url && !cloud) {
@@ -21,11 +21,40 @@ CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,level 
 CREATE UNIQUE INDEX IF NOT EXISTS completed_once ON runs(user_id,cycle,level) WHERE finished=1;
 CREATE INDEX IF NOT EXISTS runs_user ON runs(user_id,cycle,level,updated_at);
 CREATE TABLE IF NOT EXISTS certificates(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,cycle INTEGER NOT NULL,name TEXT NOT NULL,issued_at INTEGER NOT NULL,UNIQUE(user_id,cycle),FOREIGN KEY(user_id) REFERENCES users(id));
+CREATE TABLE IF NOT EXISTS tier_progress(id TEXT NOT NULL,tier INTEGER NOT NULL,unlocked INTEGER NOT NULL DEFAULT 1,cycle INTEGER NOT NULL DEFAULT 1,PRIMARY KEY(id,tier),FOREIGN KEY(id) REFERENCES users(id));
 CREATE TABLE IF NOT EXISTS rate_limits(key TEXT PRIMARY KEY,hits INTEGER NOT NULL,expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS catalog_state(id INTEGER PRIMARY KEY CHECK(id=1),version INTEGER NOT NULL);
 `);
   const tx = await db.transaction("write");
   try {
+    // Existing saves belong to tier zero. Keep their version and live timer.
+    // The old certificate uniqueness constraint is inline, so copy its rows
+    // transactionally before replacing it with a per-tier constraint.
+    const columns = (await tx.execute("PRAGMA table_info(runs)")).rows;
+    if (!columns.some((column) => column.name === "tier")) {
+      await tx.execute(
+        "ALTER TABLE runs ADD COLUMN tier INTEGER NOT NULL DEFAULT 0",
+      );
+      await tx.execute("DROP INDEX completed_once");
+      await tx.execute("DROP INDEX runs_user");
+      await tx.execute(
+        "CREATE UNIQUE INDEX completed_once ON runs(user_id,tier,cycle,level) WHERE finished=1",
+      );
+      await tx.execute(
+        "CREATE INDEX runs_user ON runs(user_id,tier,cycle,level,updated_at)",
+      );
+      await tx.execute(
+        "ALTER TABLE certificates RENAME TO legacy_certificates",
+      );
+      await tx.execute(
+        "CREATE TABLE certificates(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,cycle INTEGER NOT NULL,name TEXT NOT NULL,issued_at INTEGER NOT NULL,tier INTEGER NOT NULL DEFAULT 0,UNIQUE(user_id,tier,cycle),FOREIGN KEY(user_id) REFERENCES users(id))",
+      );
+      await tx.execute(
+        "INSERT INTO certificates(id,user_id,cycle,name,issued_at) SELECT id,user_id,cycle,name,issued_at FROM legacy_certificates",
+      );
+      await tx.execute("DROP TABLE legacy_certificates");
+      console.info("Initialized independent difficulty saves");
+    }
     const stored = (
       await tx.execute("SELECT version FROM catalog_state WHERE id=1")
     ).rows[0];
@@ -34,7 +63,16 @@ CREATE TABLE IF NOT EXISTS catalog_state(id INTEGER PRIMARY KEY CHECK(id=1),vers
     if (!stored || Number(stored.version) < CATALOG_VERSION) {
       // Preserve completed levels, scores, accounts and certificates. Only abandon
       // in-progress traces whose arrow IDs now refer to different puzzles.
-      await tx.execute("UPDATE runs SET finished=-1 WHERE finished=0");
+      const keepBeginner = compatibleCatalog(Number(stored?.version), 0);
+      const retired = await tx.execute(
+        keepBeginner
+          ? "UPDATE runs SET finished=-1 WHERE finished=0 AND tier<>0"
+          : "UPDATE runs SET finished=-1 WHERE finished=0",
+      );
+      console.info("Catalog migration", {
+        version: CATALOG_VERSION,
+        retired: retired.rowsAffected,
+      });
       await tx.execute({
         sql: "INSERT INTO catalog_state(id,version) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version",
         args: [CATALOG_VERSION],

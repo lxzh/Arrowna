@@ -7,7 +7,7 @@ import {
 } from "node:crypto";
 import { promisify } from "node:util";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { Client, Transaction } from "@libsql/client";
+import type { Client } from "@libsql/client";
 import { initialize } from "./db.ts";
 import { getLevel } from "./catalog.ts";
 import {
@@ -16,6 +16,10 @@ import {
   starsFor,
   roundExpired,
   CATALOG_VERSION,
+  TIERS,
+  TOTAL_LEVELS,
+  isTier,
+  type Tier,
   type Action,
 } from "../shared/game.ts";
 const scrypt = promisify(scryptCb);
@@ -75,33 +79,51 @@ async function readBody(req: IncomingMessage) {
 }
 export function createApi(db: Client) {
   let ready: Promise<void> | undefined;
-  async function profile(id: string, source: Client | Transaction = db) {
+  // Beginner progress remains in users so existing accounts need no backfill.
+  // Only validated tier numbers enter the fixed SQL fragments below.
+  function progressSource(tier: Tier) {
+    return tier
+      ? { table: "tier_progress", where: `id=? AND tier=${tier}` }
+      : { table: "users", where: "id=?" };
+  }
+  async function profile(id: string, tier: Tier) {
     const user = (
-      await source.execute({
+      await db.execute({
         sql: "SELECT id,username,display_name AS name,unlocked,cycle,created_at AS joined FROM users WHERE id=?",
         args: [id],
       })
     ).rows[0];
+    if (tier) {
+      const progress = (
+        await db.execute({
+          sql: "SELECT unlocked,cycle FROM tier_progress WHERE id=? AND tier=?",
+          args: [id, tier],
+        })
+      ).rows[0];
+      user.unlocked = progress?.unlocked ?? 1;
+      user.cycle = progress?.cycle ?? 1;
+    }
     const completed = (
-      await source.execute({
-        sql: "SELECT level,score,stars,elapsed FROM runs WHERE user_id=? AND cycle=? AND finished=1 ORDER BY level",
-        args: [id, Number(user.cycle)],
+      await db.execute({
+        sql: "SELECT level,score,stars,elapsed FROM runs WHERE user_id=? AND tier=? AND cycle=? AND finished=1 ORDER BY level",
+        args: [id, tier, Number(user.cycle)],
       })
     ).rows;
     const active = (
-      await source.execute({
-        sql: "SELECT id,level,trace,revision,started_at AS started FROM runs WHERE user_id=? AND cycle=? AND finished=0 ORDER BY updated_at DESC LIMIT 1",
-        args: [id, Number(user.cycle)],
+      await db.execute({
+        sql: "SELECT id,level,trace,revision,started_at AS started FROM runs WHERE user_id=? AND tier=? AND cycle=? AND finished=0 ORDER BY updated_at DESC LIMIT 1",
+        args: [id, tier, Number(user.cycle)],
       })
     ).rows[0];
     const certificates = (
-      await source.execute({
-        sql: "SELECT id,name,cycle,issued_at AS issued FROM certificates WHERE user_id=? ORDER BY issued_at DESC",
-        args: [id],
+      await db.execute({
+        sql: "SELECT id,name,cycle,issued_at AS issued FROM certificates WHERE user_id=? AND tier=? ORDER BY issued_at DESC",
+        args: [id, tier],
       })
     ).rows;
     return {
       ...user,
+      tier,
       catalogVersion: CATALOG_VERSION,
       completed,
       active: active
@@ -162,9 +184,20 @@ export function createApi(db: Client) {
         )
           fail(403, "请求来源不匹配");
         if (route === "health" && method === "GET") {
-          send({ ok: true, levels: 1000, catalogVersion: CATALOG_VERSION });
+          send({
+            ok: true,
+            levels: TOTAL_LEVELS,
+            tiers: TIERS.length,
+            totalLevels: TOTAL_LEVELS * TIERS.length,
+            catalogVersion: CATALOG_VERSION,
+          });
           return true;
         }
+        // Missing tier is the original catalog for older clients.
+        const rawTier = url.searchParams.get("tier") ?? "0";
+        const tier = Number(rawTier);
+        if (!isTier(tier) || String(tier) !== rawTier) fail(400, "难度不存在");
+        const progress = progressSource(tier);
         const ip = String(
           req.headers["x-forwarded-for"] ||
             req.socket.remoteAddress ||
@@ -232,18 +265,18 @@ export function createApi(db: Client) {
             "Set-Cookie",
             `arrowna_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${process.env.VERCEL || req.headers["x-forwarded-proto"] === "https" ? "; Secure" : ""}`,
           );
-          send(await profile(id));
+          send(await profile(id, tier));
           return true;
         }
         const user = await userFor(req);
         if (route === "me" && method === "GET") {
-          send(user ? await profile(String(user.id)) : null);
+          send(user ? await profile(String(user.id), tier) : null);
           return true;
         }
         if (route === "leaderboard" && method === "GET") {
           const rows = (
             await db.execute(
-              `WITH totals AS (SELECT user_id,cycle,COUNT(*) AS completed,SUM(score) AS score,SUM(elapsed) AS elapsed,MAX(updated_at) AS achieved FROM runs WHERE finished=1 GROUP BY user_id,cycle), ranked AS (SELECT *,ROW_NUMBER() OVER(PARTITION BY user_id ORDER BY completed DESC,score DESC,elapsed ASC,achieved ASC) AS rn FROM totals) SELECT u.id,u.display_name AS name,t.completed,t.score,t.elapsed FROM ranked t JOIN users u ON u.id=t.user_id WHERE rn=1 ORDER BY completed DESC,score DESC,elapsed ASC,achieved ASC,u.id ASC LIMIT 100`,
+              `WITH totals AS (SELECT user_id,cycle,COUNT(*) AS completed,SUM(score) AS score,SUM(elapsed) AS elapsed,MAX(updated_at) AS achieved FROM runs WHERE finished=1 AND tier=${tier} GROUP BY user_id,cycle), ranked AS (SELECT *,ROW_NUMBER() OVER(PARTITION BY user_id ORDER BY completed DESC,score DESC,elapsed ASC,achieved ASC) AS rn FROM totals) SELECT u.id,u.display_name AS name,t.completed,t.score,t.elapsed FROM ranked t JOIN users u ON u.id=t.user_id WHERE rn=1 ORDER BY completed DESC,score DESC,elapsed ASC,achieved ASC,u.id ASC LIMIT 100`,
             )
           ).rows;
           send(rows);
@@ -253,7 +286,7 @@ export function createApi(db: Client) {
           const id = Number(url.searchParams.get("id") || 1);
           if (!Number.isInteger(id) || id < 1 || id > 1000)
             fail(404, "关卡不存在");
-          send(getLevel(id));
+          send(getLevel(id, tier));
           return true;
         }
         if (!user) fail(401, "请先登录，保存你的云端进度");
@@ -282,20 +315,25 @@ export function createApi(db: Client) {
             fail(409, "关卡已更新，请刷新游戏后重新挑战");
           if (!Number.isInteger(level) || level < 1 || level > 1000)
             fail(400, "关卡不存在");
-          if (level > Number(user.unlocked)) fail(403, "请先完成前面的关卡");
           const tx = await db.transaction("write");
           try {
+            // Lazily create the selected slot inside the same write transaction.
+            if (tier)
+              await tx.execute({
+                sql: "INSERT OR IGNORE INTO tier_progress(id,tier) VALUES(?,?)",
+                args: [uid, tier],
+              });
             const fresh = (
               await tx.execute({
-                sql: "SELECT unlocked,cycle FROM users WHERE id=?",
+                sql: `SELECT unlocked,cycle FROM ${progress.table} WHERE ${progress.where}`,
                 args: [uid],
               })
             ).rows[0];
             if (level > Number(fresh.unlocked)) fail(403, "关卡尚未解锁");
             const existing = (
               await tx.execute({
-                sql: "SELECT id,trace,revision,started_at AS started FROM runs WHERE user_id=? AND cycle=? AND level=? AND finished=0 ORDER BY updated_at DESC LIMIT 1",
-                args: [uid, Number(fresh.cycle), level],
+                sql: "SELECT id,trace,revision,started_at AS started FROM runs WHERE user_id=? AND tier=? AND cycle=? AND level=? AND finished=0 ORDER BY updated_at DESC LIMIT 1",
+                args: [uid, tier, Number(fresh.cycle), level],
               })
             ).rows[0];
             if (existing && body.reset !== true) {
@@ -311,14 +349,14 @@ export function createApi(db: Client) {
             }
             if (body.reset === true)
               await tx.execute({
-                sql: "UPDATE runs SET finished=-1 WHERE user_id=? AND cycle=? AND level=? AND finished=0",
-                args: [uid, Number(fresh.cycle), level],
+                sql: "UPDATE runs SET finished=-1 WHERE user_id=? AND tier=? AND cycle=? AND level=? AND finished=0",
+                args: [uid, tier, Number(fresh.cycle), level],
               });
             const id = randomUUID(),
               now = Date.now();
             await tx.execute({
-              sql: "INSERT INTO runs(id,user_id,level,cycle,started_at,updated_at) VALUES(?,?,?,?,?,?)",
-              args: [id, uid, level, Number(fresh.cycle), now, now],
+              sql: "INSERT INTO runs(id,user_id,tier,level,cycle,started_at,updated_at) VALUES(?,?,?,?,?,?,?)",
+              args: [id, uid, tier, level, Number(fresh.cycle), now, now],
             });
             await tx.commit();
             send({
@@ -350,12 +388,12 @@ export function createApi(db: Client) {
           try {
             const run = (
               await tx.execute({
-                sql: "SELECT * FROM runs WHERE id=? AND user_id=?",
-                args: [String(body.id), uid],
+                sql: `SELECT *, (SELECT cycle FROM ${progress.table} WHERE ${progress.where}) AS current_cycle FROM runs WHERE id=? AND user_id=? AND tier=?`,
+                args: [uid, String(body.id), uid, tier],
               })
             ).rows[0];
             if (!run) fail(404, "本局记录不存在");
-            if (Number(run.cycle) !== Number(user.cycle))
+            if (Number(run.cycle) !== Number(run.current_cycle))
               fail(409, "当前旅程已变化，请刷新进度");
             if (Number(run.finished) === -1)
               fail(409, "本关已重新开始，请载入最新进度");
@@ -366,7 +404,7 @@ export function createApi(db: Client) {
               await tx.commit();
               send({
                 revision: Number(run.revision),
-                profile: await profile(uid),
+                profile: await profile(uid, tier),
               });
               return true;
             }
@@ -379,17 +417,17 @@ export function createApi(db: Client) {
               fail(400, "操作轨迹不连续");
             // Enforce the same immutable deadline on every device and server instance.
             // A late retry of an already completed run remains idempotent above.
-            if (roundExpired(Number(run.started_at), receivedAt)) {
+            if (roundExpired(Number(run.started_at), receivedAt, tier)) {
               await tx.commit();
               send({
                 revision: Number(run.revision),
                 trace: previous,
                 expired: true,
-                profile: await profile(uid),
+                profile: await profile(uid, tier),
               });
               return true;
             }
-            const level = getLevel(Number(run.level));
+            const level = getLevel(Number(run.level), tier);
             let state;
             try {
               state = replay(level, trace);
@@ -402,8 +440,8 @@ export function createApi(db: Client) {
             const already = state.done
               ? (
                   await tx.execute({
-                    sql: "SELECT id FROM runs WHERE user_id=? AND cycle=? AND level=? AND finished=1",
-                    args: [uid, Number(run.cycle), level.id],
+                    sql: "SELECT id FROM runs WHERE user_id=? AND tier=? AND cycle=? AND level=? AND finished=1",
+                    args: [uid, tier, Number(run.cycle), level.id],
                   })
                 ).rows[0]
               : null;
@@ -415,7 +453,7 @@ export function createApi(db: Client) {
               await tx.commit();
               send({
                 revision: Number(run.revision) + 1,
-                profile: await profile(uid),
+                profile: await profile(uid, tier),
               });
               return true;
             }
@@ -433,22 +471,23 @@ export function createApi(db: Client) {
             });
             if (state.done) {
               await tx.execute({
-                sql: "UPDATE users SET unlocked=MAX(unlocked,?) WHERE id=? AND cycle=?",
+                sql: `UPDATE ${progress.table} SET unlocked=MAX(unlocked,?) WHERE ${progress.where} AND cycle=?`,
                 args: [level.id + 1, uid, Number(run.cycle)],
               });
               if (level.id === 1000) {
                 const count = (
                   await tx.execute({
-                    sql: "SELECT COUNT(*) AS n FROM runs WHERE user_id=? AND cycle=? AND finished=1",
-                    args: [uid, Number(run.cycle)],
+                    sql: "SELECT COUNT(*) AS n FROM runs WHERE user_id=? AND tier=? AND cycle=? AND finished=1",
+                    args: [uid, tier, Number(run.cycle)],
                   })
                 ).rows[0];
                 if (Number(count.n) === 1000)
                   await tx.execute({
-                    sql: "INSERT OR IGNORE INTO certificates(id,user_id,cycle,name,issued_at) VALUES(?,?,?,?,?)",
+                    sql: "INSERT OR IGNORE INTO certificates(id,user_id,tier,cycle,name,issued_at) VALUES(?,?,?,?,?,?)",
                     args: [
                       randomUUID(),
                       uid,
+                      tier,
                       Number(run.cycle),
                       String(user.display_name),
                       now,
@@ -459,7 +498,7 @@ export function createApi(db: Client) {
             await tx.commit();
             send({
               revision: Number(run.revision) + 1,
-              profile: await profile(uid),
+              profile: await profile(uid, tier),
             });
             return true;
           } finally {
@@ -468,12 +507,12 @@ export function createApi(db: Client) {
         }
         if (route === "restart" && mutating) {
           const result = await db.execute({
-            sql: "UPDATE users SET cycle=cycle+1,unlocked=1 WHERE id=? AND unlocked=1001 AND EXISTS(SELECT 1 FROM certificates WHERE user_id=users.id AND cycle=users.cycle) RETURNING id",
+            sql: `UPDATE ${progress.table} SET cycle=cycle+1,unlocked=1 WHERE ${progress.where} AND unlocked=1001 AND EXISTS(SELECT 1 FROM certificates WHERE user_id=${progress.table}.id AND tier=${tier} AND cycle=${progress.table}.cycle) RETURNING id`,
             args: [uid],
           });
           if (!result.rows.length)
             fail(403, "完成全部 1000 关并领取证书后可开启新旅程");
-          send(await profile(uid));
+          send(await profile(uid, tier));
           return true;
         }
         fail(404, "接口不存在");

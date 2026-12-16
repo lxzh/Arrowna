@@ -96,6 +96,9 @@ test("accounts, authoritative progress, cross-device resume, ranking, certificat
       409,
     );
     assert.equal((await alice.call("run", { level: 2 })).status, 403);
+    // A cached client must not bind a v2 puzzle to a fresh hard run.
+    const staleCatalog = await alice.call("run?tier=3", { level: 1, catalogVersion: 2 });
+    assert.equal(staleCatalog.status, 409);
     const level = getLevel(1),
       solution = solveLevel(level),
       run = (await alice.call("run", { level: 1 })).data;
@@ -284,6 +287,68 @@ test("accounts, authoritative progress, cross-device resume, ranking, certificat
     assert.equal(restarted.data.completed.length, 0);
     assert.equal(restarted.data.certificates.length, 1);
     assert.equal((await alice.call("leaderboard")).data[0].completed, 1000);
+    // The same account can play level one in each tier simultaneously.
+    // A run ID from another slot must never be replayed against this board.
+    assert.equal((await alice.call("level?id=1&tier=4")).status, 400);
+    for (const tier of [1, 2, 3] as const) {
+      const suffix = `?tier=${tier}`;
+      const slot = (await alice.call("me" + suffix)).data;
+      assert.equal(slot.unlocked, 1);
+      assert.equal(slot.certificates.length, 0);
+      assert.equal(
+        (await alice.call("run" + suffix, { level: 2 })).status,
+        403,
+      );
+      const run = (await alice.call("run" + suffix, { level: 1 })).data;
+      const level = (await alice.call("level" + suffix + "&id=1")).data;
+      const trace = solveLevel(level);
+      const partial = { id: run.id, revision: 0, trace: trace.slice(0, tier) };
+      assert.equal((await alice.call("save", partial)).status, 404);
+      assert.equal((await alice.call("save" + suffix, partial)).status, 200);
+      const resumed = (await device.call("me" + suffix)).data.active;
+      assert.deepEqual(resumed.trace, partial.trace);
+      assert.equal(resumed.started, run.started);
+      // A new tier must still be playable beyond the beginner deadline.
+      await db.execute({
+        sql: "UPDATE runs SET started_at=? WHERE id=?",
+        args: [Date.now() - 190000, run.id],
+      });
+      const result = await device.call("save" + suffix, {
+        ...partial,
+        revision: 1,
+        trace,
+      });
+      assert.equal(result.data.profile.unlocked, 2);
+      assert.equal(
+        (await alice.call("leaderboard" + suffix)).data[0].completed,
+        1,
+      );
+    }
+    assert.equal((await alice.call("me")).data.unlocked, 1);
+    assert.equal((await alice.call("me?tier=1")).data.unlocked, 2);
+    // A second certificate for cycle one must coexist with the original
+    // beginner award. Restarting that tier cannot reset a neighboring slot.
+    await db.execute({
+      sql: "INSERT INTO runs(id,user_id,tier,level,cycle,finished,started_at,updated_at,score) SELECT 'hard-'||id,user_id,3,level,cycle,finished,started_at,updated_at,score FROM runs WHERE user_id=? AND tier=0 AND finished=1 AND level BETWEEN 2 AND 999",
+      args: [uid],
+    });
+    await db.execute({
+      sql: "UPDATE tier_progress SET unlocked=1000 WHERE id=? AND tier=3",
+      args: [uid],
+    });
+    const finalRun = (await alice.call("run?tier=3", { level: 1000 })).data;
+    const award = await alice.call("save?tier=3", {
+      id: finalRun.id,
+      revision: 0,
+      trace: solveLevel(getLevel(1000, 3)),
+    });
+    assert.equal(award.data.profile.certificates.length, 1);
+    assert.notEqual(
+      award.data.profile.certificates[0].id,
+      finish.data.profile.certificates[0].id,
+    );
+    assert.equal((await alice.call("restart?tier=3", {})).data.cycle, 2);
+    assert.equal((await alice.call("me?tier=2")).data.unlocked, 2);
     await alice.call("logout", {});
     assert.equal((await alice.call("me")).data, null);
     // A second connection sees committed durable records, independent of API memory.
@@ -292,7 +357,7 @@ test("accounts, authoritative progress, cross-device resume, ranking, certificat
       Number(
         (await db2.execute("SELECT COUNT(*) AS n FROM certificates")).rows[0].n,
       ),
-      1,
+      2,
     );
     db2.close();
   } finally {

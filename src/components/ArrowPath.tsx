@@ -25,11 +25,18 @@ export function ArrowPath({
   const body = useRef<SVGPathElement>(null),
     head = useRef<SVGPathElement>(null);
   const flight = useMemo(
-      () => createArrowFlight(arrow, level.size),
-      [arrow, level.size],
+      () => createArrowFlight(arrow, level.size, level.height),
+      [arrow, level.size, level.height],
     ),
     initial = flight.frame(0),
     [dx, dy] = direction(arrow);
+  // A hint can point outside the visible portion of an enlarged board.
+  // Reveal just the head, leaving normal arrow clicks free of focus effects.
+  useEffect(() => {
+    if (highlight && present && head.current?.closest(".enlarged")) {
+      head.current.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }, [highlight, present]);
   useEffect(() => {
     const draw = (advance: number) => {
       const frame = flight.frame(advance);
@@ -53,6 +60,7 @@ export function ArrowPath({
     });
     return () => animation.stop();
   }, [present, flight, reduced]);
+  const color = present && wrong ? "#d45b62" : COLORS[arrow.color];
   return (
     <motion.g
       role={present ? "button" : undefined}
@@ -61,6 +69,9 @@ export function ArrowPath({
       aria-label={`箭头 ${arrow.id + 1}，向${dx === 1 ? "右" : dx === -1 ? "左" : dy === 1 ? "下" : "上"}`}
       className={`arrow ${present && highlight ? "arrow-hint" : ""}`}
       style={{ pointerEvents: present ? "auto" : "none" }}
+      // Pointer interaction must not leave a focus ring on an SVG path.
+      // Tab navigation retains the keyboard focus indicator.
+      onMouseDown={(event) => event.preventDefault()}
       onClick={() => {
         if (present) remove(arrow.id);
       }}
@@ -83,14 +94,19 @@ export function ArrowPath({
         />
       )}
       <g
-        stroke={present && wrong ? "#d45b62" : COLORS[arrow.color]}
+        stroke={color}
         strokeWidth="5.2"
         strokeLinecap="round"
         strokeLinejoin="round"
         fill="none"
       >
         <path ref={body} d={initial.body} />
-        <path ref={head} d={initial.head} />
+        <path
+          ref={head}
+          d={initial.head}
+          fill={level.height ? color : "none"}
+          stroke={level.height ? "none" : undefined}
+        />
       </g>
     </motion.g>
   );

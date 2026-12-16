@@ -73,8 +73,14 @@ try {
     trace: solveLevel(level).slice(0, 2),
     revision: 0,
   });
+  // Persist the same level number in two independent slots before restart.
+  const hard = await call("level?id=1&tier=3");
+  assert.equal(hard.height,53);
+  const hardRun = await call("run?tier=3",{level:1});
+  await call("save?tier=3",{id:hardRun.id,trace:solveLevel(hard).slice(0,3),revision:0});
   await stop();
   await boot();
+  assert.equal((await call("me?tier=3")).active.trace.length,3);
   assert.equal((await call("me")).active.trace.length, 2);
   const resumed = await call("run", { level: 1 });
   const won = await call("save", {

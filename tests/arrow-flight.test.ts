@@ -72,3 +72,23 @@ test("all four exit directions carry the entire tail outside the viewport", () =
     );
   }
 });
+
+test("portrait flights clear the bottom edge of the last row", () => {
+  // A square-width exit would stop while still on the portrait board.
+  const flight = createArrowFlight(
+    {
+      id: 0,
+      color: 0,
+      points: [
+        [2, 48],
+        [2, 49],
+        [2, 50],
+      ],
+    },
+    36,
+    53,
+  );
+  assert.ok(
+    points(flight.frame(flight.travel).body).every(([, y]) => y > 54 * 36),
+  );
+});

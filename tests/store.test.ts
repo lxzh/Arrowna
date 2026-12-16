@@ -360,3 +360,100 @@ test("rebuilt catalog never replays legacy guest or account arrow IDs on new puz
     globalThis.fetch = original;
   }
 });
+
+test("guest slots preserve moves, unlocks and deadlines on switching and failed loads", async () => {
+  const { useGame } = await import("../src/store.ts");
+  const { getLevel } = await import("../server/catalog.ts");
+  const original = globalThis.fetch;
+  let unavailable = false;
+  globalThis.fetch = async (input) => {
+    if (unavailable) throw Error("offline");
+    const url = new URL(String(input), "http://localhost");
+    return Response.json(
+      getLevel(
+        Number(url.searchParams.get("id")),
+        Number(url.searchParams.get("tier")) as 0 | 1 | 2 | 3,
+      ),
+    );
+  };
+  try {
+    useGame.setState({
+      tier: 0,
+      slots: {},
+      guestLevel: 4,
+      guestTrace: [],
+      guestStarted: Date.now() - 10000,
+      guestCatalogVersion: CATALOG_VERSION,
+      guestCleared: 3,
+      profile: null,
+      run: null,
+      sync: "guest",
+    });
+    await useGame.getState().load(4);
+    const deadline = useGame.getState().deadline;
+    useGame.getState().act("hint");
+    for (const tier of [1, 2, 3] as const) {
+      await useGame.getState().switchTier(tier);
+      assert.equal(useGame.getState().guestLevel, 1);
+      const active = useGame.getState();
+      assert.equal(
+        active.deadline! - active.guestStarted!,
+        [180000, 270000, 330000, 420000][tier],
+      );
+      assert.deepEqual(useGame.getState().trace, []);
+      useGame.getState().act(solveLevel(getLevel(1, tier))[0]);
+    }
+    // Failed loads leave the active tier and its persisted trace intact.
+    unavailable = true;
+    await assert.rejects(useGame.getState().switchTier(0));
+    assert.equal(useGame.getState().tier, 3);
+    unavailable = false;
+    await useGame.getState().switchTier(0);
+    assert.equal(useGame.getState().deadline, deadline);
+    assert.deepEqual(useGame.getState().trace, ["hint"]);
+    assert.equal(useGame.getState().guestLevel, 4);
+    await useGame.getState().switchTier(1);
+    assert.deepEqual(useGame.getState().trace, [solveLevel(getLevel(1, 1))[0]]);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("v2 guest slots retain beginner moves and reopen only changed puzzles", async () => {
+  const { useGame } = await import("../src/store.ts");
+  const { getLevel } = await import("../server/catalog.ts");
+  const original = globalThis.fetch;
+  const started = Date.now() - 6000;
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input), "http://localhost");
+    return Response.json(getLevel(7, url.searchParams.has("tier") ? 3 : 0));
+  };
+  try {
+    // The same move ID can still exist on the new puzzle but mean something else.
+    const slot = {
+      guestLevel: 7,
+      guestCleared: 6,
+      guestStarted: started,
+      guestTrace: [0],
+      guestCatalogVersion: 2,
+    };
+    useGame.setState({
+      ...slot,
+      slots: { 3: slot },
+      tier: 0,
+      run: null,
+      profile: null,
+      sync: "guest",
+    });
+    await useGame.getState().load(7);
+    assert.deepEqual(useGame.getState().trace, [0]);
+    assert.equal(useGame.getState().guestStarted, started);
+    await useGame.getState().switchTier(3);
+    assert.deepEqual(useGame.getState().trace, []);
+    assert.equal(useGame.getState().guestCleared, 6);
+    assert.equal(useGame.getState().guestLevel, 7);
+    assert.ok(useGame.getState().guestStarted! > started);
+  } finally {
+    globalThis.fetch = original;
+  }
+});

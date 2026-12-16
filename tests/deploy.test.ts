@@ -30,7 +30,7 @@ test("deployment config packages the server catalog and generates real repositor
   const config = JSON.parse(readFileSync("vercel.json", "utf8"));
   assert.equal(
     config.functions["api/game.ts"].includeFiles,
-    "data/levels.json",
+    "data/levels*.json",
   );
   assert.ok(
     config.rewrites.some(

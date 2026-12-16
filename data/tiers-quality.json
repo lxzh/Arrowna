@@ -1,0 +1,230 @@
+[
+  {
+    "tier": 1,
+    "levels": 1000,
+    "summary": {
+      "openingMoves": {
+        "min": 3,
+        "average": 3,
+        "max": 3
+      },
+      "arrowCount": {
+        "min": 48,
+        "average": 50.679,
+        "max": 60
+      },
+      "dependencyDepth": {
+        "min": 32,
+        "average": 40.567,
+        "max": 45
+      },
+      "initialFreeRatio": {
+        "min": 0.05,
+        "average": 0.05932582067033288,
+        "max": 0.0625
+      },
+      "inwardRatio": {
+        "min": 0.56,
+        "average": 0.6249795908982543,
+        "max": 0.7959183673469388
+      },
+      "coverage": {
+        "min": 0.8,
+        "average": 0.8734639265927989,
+        "max": 0.961218836565097
+      },
+      "turningRatio": {
+        "min": 0.75,
+        "average": 0.7914111073300841,
+        "max": 0.94
+      },
+      "longestStraight": {
+        "min": 2,
+        "average": 4.76,
+        "max": 12
+      },
+      "longestWinding": {
+        "min": 5,
+        "average": 14.072,
+        "max": 24
+      },
+      "longestCloseRun": {
+        "min": 2,
+        "average": 4.458,
+        "max": 6
+      },
+      "longestLocalRun": {
+        "min": 3,
+        "average": 4.601,
+        "max": 6
+      },
+      "nearRatio": {
+        "min": 0.14,
+        "average": 0.33463063180587543,
+        "max": 0.5
+      },
+      "farRatio": {
+        "min": 0.2857142857142857,
+        "average": 0.45657399761638645,
+        "max": 0.625
+      },
+      "remoteRatio": {
+        "min": 0.25,
+        "average": 0.418539238466867,
+        "max": 0.6041666666666666
+      }
+    }
+  },
+  {
+    "tier": 2,
+    "levels": 1000,
+    "summary": {
+      "openingMoves": {
+        "min": 2,
+        "average": 2,
+        "max": 2
+      },
+      "arrowCount": {
+        "min": 70,
+        "average": 74.409,
+        "max": 87
+      },
+      "dependencyDepth": {
+        "min": 55,
+        "average": 67.951,
+        "max": 77
+      },
+      "initialFreeRatio": {
+        "min": 0.022988505747126436,
+        "average": 0.026939156832931816,
+        "max": 0.02857142857142857
+      },
+      "inwardRatio": {
+        "min": 0.5802469135802469,
+        "average": 0.6518359777466428,
+        "max": 0.7857142857142857
+      },
+      "coverage": {
+        "min": 0.8002958579881657,
+        "average": 0.8537606857898891,
+        "max": 0.9260355029585798
+      },
+      "turningRatio": {
+        "min": 0.75,
+        "average": 0.8084573009458919,
+        "max": 0.9459459459459459
+      },
+      "longestStraight": {
+        "min": 3,
+        "average": 4.861,
+        "max": 13
+      },
+      "longestWinding": {
+        "min": 6,
+        "average": 19.912,
+        "max": 36
+      },
+      "longestCloseRun": {
+        "min": 3,
+        "average": 4.501,
+        "max": 5
+      },
+      "longestLocalRun": {
+        "min": 3,
+        "average": 4.562,
+        "max": 5
+      },
+      "nearRatio": {
+        "min": 0.273972602739726,
+        "average": 0.42013708394616445,
+        "max": 0.5714285714285714
+      },
+      "farRatio": {
+        "min": 0.28,
+        "average": 0.37983013182791414,
+        "max": 0.5857142857142857
+      },
+      "remoteRatio": {
+        "min": 0.25,
+        "average": 0.35555021561312156,
+        "max": 0.5428571428571428
+      }
+    }
+  },
+  {
+    "tier": 3,
+    "levels": 1000,
+    "summary": {
+      "openingMoves": {
+        "min": 1,
+        "average": 1,
+        "max": 1
+      },
+      "arrowCount": {
+        "min": 148,
+        "average": 154.923,
+        "max": 170
+      },
+      "dependencyDepth": {
+        "min": 148,
+        "average": 154.923,
+        "max": 170
+      },
+      "initialFreeRatio": {
+        "min": 0.0058823529411764705,
+        "average": 0.006460668822128718,
+        "max": 0.006756756756756757
+      },
+      "inwardRatio": {
+        "min": 0.7124183006535948,
+        "average": 0.8164505337710175,
+        "max": 0.9072847682119205
+      },
+      "coverage": {
+        "min": 0.90041928721174,
+        "average": 0.9202049266247369,
+        "max": 0.9711740041928721
+      },
+      "turningRatio": {
+        "min": 0.7,
+        "average": 0.7546255998597341,
+        "max": 0.8726114649681529
+      },
+      "longestStraight": {
+        "min": 4,
+        "average": 4.857,
+        "max": 6
+      },
+      "longestWinding": {
+        "min": 10,
+        "average": 11.221,
+        "max": 14
+      },
+      "longestCloseRun": {
+        "min": 4,
+        "average": 4,
+        "max": 4
+      },
+      "longestLocalRun": {
+        "min": 4,
+        "average": 4,
+        "max": 4
+      },
+      "nearRatio": {
+        "min": 0.5364238410596026,
+        "average": 0.630247876506219,
+        "max": 0.6959459459459459
+      },
+      "farRatio": {
+        "min": 0.2802547770700637,
+        "average": 0.3155714190706177,
+        "max": 0.3741496598639456
+      },
+      "remoteRatio": {
+        "min": 0.2119205298013245,
+        "average": 0.2730065521935223,
+        "max": 0.3469387755102041
+      }
+    }
+  }
+]

@@ -2,12 +2,14 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import {
   replay,
-  ROUND_DURATION_MS,
+  roundDuration,
   CATALOG_VERSION,
+  compatibleCatalog,
+  type Tier,
   type Level,
   type Action,
 } from "../shared/game";
-import { request, type Profile, ApiError } from "./api";
+import { getLevel, tierRoute, request, type Profile, ApiError } from "./api";
 export type SyncStatus = "guest" | "saved" | "saving" | "offline" | "conflict";
 type Run = {
   catalogVersion?: number;
@@ -18,13 +20,21 @@ type Run = {
   revision: number;
   started?: number;
 };
-type Store = {
-  sound: boolean;
-  setSound: () => void;
+// The active guest slot keeps the original persistence fields so older
+// browsers resume tier zero without a destructive storage migration.
+type GuestSlot = {
   guestLevel: number;
   guestTrace: Action[];
   guestStarted: number | null;
   guestCatalogVersion: number;
+  guestCleared: number;
+};
+type Store = GuestSlot & {
+  tier: Tier;
+  slots: Partial<Record<Tier, GuestSlot>>;
+  switchTier: (tier: Tier) => Promise<void>;
+  sound: boolean;
+  setSound: () => void;
   profile: Profile | null;
   run: Run | null;
   level: Level | null;
@@ -41,7 +51,7 @@ type Store = {
   hydrate: () => Promise<void>;
   authenticate: (route: string, body: unknown) => Promise<void>;
   logout: () => Promise<void>;
-  load: (id: number, reset?: boolean) => Promise<void>;
+  load: (id: number, reset?: boolean, tier?: Tier) => Promise<void>;
   act: (a: Action) => void;
   flush: () => Promise<void>;
   refresh: () => Promise<void>;
@@ -51,6 +61,13 @@ let chain: Promise<void> = Promise.resolve();
 export const useGame = create<Store>()(
   persist(
     (set, get) => ({
+      tier: 0,
+      slots: {},
+      guestCleared: 0,
+      switchTier: async (tier) => {
+        if (get().busy || tier === get().tier) return;
+        await get().load(1, false, tier);
+      },
       sound: true,
       setSound: () => set((s) => ({ sound: !s.sound })),
       guestLevel: 1,
@@ -84,23 +101,25 @@ export const useGame = create<Store>()(
       error: "",
       hydrate: async () => {
         try {
-          const profile = await request<Profile | null>("me");
+          const profile = await request<Profile | null>(
+            tierRoute("me", get().tier),
+          );
           set({ profile });
           let local = get().run;
           const catalogUpdated =
-            !!local && (local.catalogVersion ?? 1) !== CATALOG_VERSION;
+            !!local && !compatibleCatalog(local.catalogVersion, get().tier);
           if (catalogUpdated) {
             set({ run: null, trace: [], sync: profile ? "saved" : "guest" });
             local = null;
           }
           if (!profile && local) {
-            const level = await request<Level>(`level?id=${local.level}`);
+            const level = await getLevel(local.level, get().tier);
             set({
               level,
               trace: local.trace,
               sync: "offline",
               deadline: local.started
-                ? local.started + ROUND_DURATION_MS
+                ? local.started + roundDuration(get().tier)
                 : Date.now(),
               error: "登录已过期，请重新登录以同步本机进度",
             });
@@ -140,11 +159,14 @@ export const useGame = create<Store>()(
       authenticate: async (route, body) => {
         await get().flush();
         const pending = get().run;
-        const profile = await request<Profile>(route, body);
+        const profile = await request<Profile>(
+          tierRoute(route, get().tier),
+          body,
+        );
         const active = profile.active;
         set({ profile, run: null, sync: "saved", error: "", paused: false });
         if (
-          (pending?.catalogVersion ?? 1) === CATALOG_VERSION &&
+          compatibleCatalog(pending?.catalogVersion, get().tier) &&
           pending?.owner === profile.id &&
           active?.id === pending.id &&
           active.revision === pending.revision
@@ -163,10 +185,13 @@ export const useGame = create<Store>()(
         set({ profile: null, run: null, sync: "guest" });
         await get().load(get().guestLevel);
       },
-      load: async (id, reset = false) => {
+      load: async (id, reset = false, tier = get().tier) => {
         set({ busy: true });
         try {
-          if (get().run && (get().run!.catalogVersion ?? 1) !== CATALOG_VERSION)
+          if (
+            get().run &&
+            !compatibleCatalog(get().run?.catalogVersion, get().tier)
+          )
             set({
               run: null,
               trace: [],
@@ -179,12 +204,51 @@ export const useGame = create<Store>()(
           )
             throw Error("请先同步当前进度，再切换关卡");
           set({ error: "", paused: false });
-          const level = await request<Level>(`level?id=${id}`),
-            profile = get().profile;
+          // Stage the target slot without touching the live board. If either
+          // request fails, the previous tier, trace and deadline stay together.
+          const current = get();
+          const switching = tier !== current.tier;
+          const {
+            guestLevel,
+            guestTrace,
+            guestStarted,
+            guestCatalogVersion,
+            guestCleared,
+          } = current;
+          const active = {
+            guestLevel,
+            guestTrace,
+            guestStarted,
+            guestCatalogVersion,
+            guestCleared: Math.max(guestCleared, guestLevel - 1),
+          };
+          const slots = switching
+            ? { ...current.slots, [current.tier]: active }
+            : current.slots;
+          const slot = switching
+            ? (slots[tier] ?? {
+                guestLevel: 1,
+                guestTrace: [],
+                guestStarted: null,
+                guestCatalogVersion: CATALOG_VERSION,
+                guestCleared: 0,
+              })
+            : active;
+          let profile = current.profile;
+          if (switching) {
+            if (profile) {
+              profile = await request<Profile | null>(tierRoute("me", tier));
+              if (!profile || profile.id !== current.profile?.id)
+                throw Error("请重新登录后切换难度");
+              id = Math.min(profile.active?.level || profile.unlocked, 1000);
+            } else id = slot.guestLevel;
+          }
+          const selection = { ...slot, slots, tier, profile };
+          const level = await getLevel(id, tier);
           const guestUpdated =
             !profile &&
-            get().guestCatalogVersion !== CATALOG_VERSION &&
-            get().guestTrace.length > 0;
+            !compatibleCatalog(slot.guestCatalogVersion, tier) &&
+            slot.guestTrace.length > 0;
           if ((level.version ?? 1) !== CATALOG_VERSION)
             throw Error("服务端关卡尚未更新，请刷新后重试");
           if (profile) {
@@ -194,8 +258,13 @@ export const useGame = create<Store>()(
               revision: number;
               started: number;
               serverNow: number;
-            }>("run", { level: id, reset, catalogVersion: CATALOG_VERSION });
+            }>(tierRoute("run", tier), {
+              level: id,
+              reset,
+              catalogVersion: CATALOG_VERSION,
+            });
             set({
+              ...selection,
               level,
               trace: r.trace,
               run: {
@@ -205,7 +274,7 @@ export const useGame = create<Store>()(
                 catalogVersion: CATALOG_VERSION,
               },
               sync: "saved",
-              deadline: r.started + ROUND_DURATION_MS,
+              deadline: r.started + roundDuration(tier),
               clockOffset: r.serverNow - Date.now(),
               timedOut: false,
               completedAt: null,
@@ -213,23 +282,24 @@ export const useGame = create<Store>()(
           } else {
             const trace =
               !reset &&
-              id === get().guestLevel &&
-              get().guestCatalogVersion === CATALOG_VERSION
-                ? get().guestTrace
+              id === slot.guestLevel &&
+              compatibleCatalog(slot.guestCatalogVersion, tier)
+                ? slot.guestTrace
                 : [];
             const started =
               !reset &&
-              id === get().guestLevel &&
-              get().guestCatalogVersion === CATALOG_VERSION
-                ? (get().guestStarted ?? Date.now())
+              id === slot.guestLevel &&
+              compatibleCatalog(slot.guestCatalogVersion, tier)
+                ? (slot.guestStarted ?? Date.now())
                 : Date.now();
             set({
+              ...selection,
               level,
               trace,
               run: null,
               guestStarted: started,
               guestCatalogVersion: CATALOG_VERSION,
-              deadline: started + ROUND_DURATION_MS,
+              deadline: started + roundDuration(tier),
               clockOffset: 0,
               timedOut: false,
               completedAt: null,
@@ -262,6 +332,11 @@ export const useGame = create<Store>()(
           trace: next,
           completedAt: state.done ? Date.now() + get().clockOffset : null,
           run: run ? { ...run, trace: next } : null,
+          // Replaying an earlier puzzle must not relock later levels.
+          guestCleared:
+            !run && state.done
+              ? Math.max(get().guestCleared, level.id)
+              : get().guestCleared,
           guestTrace: run ? get().guestTrace : next,
           sync: run ? "saving" : "guest",
         });
@@ -287,11 +362,18 @@ export const useGame = create<Store>()(
                 profile: Profile;
                 expired?: boolean;
                 trace?: Action[];
-              }>("save", {
+              }>(tierRoute("save", get().tier), {
                 id: run.id,
                 trace: run.trace,
                 revision: run.revision,
-                catalogVersion: run.catalogVersion ?? 1,
+                // The server still rejects stale clients. Upgrade only a known
+                // compatible local trace before submitting it to this catalog.
+                catalogVersion: compatibleCatalog(
+                  run.catalogVersion,
+                  get().tier,
+                )
+                  ? CATALOG_VERSION
+                  : run.catalogVersion,
               });
               const current = get().run;
               if (current?.id !== run.id) return;
@@ -331,7 +413,9 @@ export const useGame = create<Store>()(
         await chain;
       },
       refresh: async () => {
-        const profile = await request<Profile | null>("me");
+        const profile = await request<Profile | null>(
+          tierRoute("me", get().tier),
+        );
         set({
           profile,
           run: null,
@@ -346,7 +430,10 @@ export const useGame = create<Store>()(
       },
       restart: async () => {
         await get().flush();
-        const profile = await request<Profile>("restart", {});
+        const profile = await request<Profile>(
+          tierRoute("restart", get().tier),
+          {},
+        );
         set({ profile, run: null, sync: "saved" });
         await get().load(1);
       },
@@ -354,6 +441,9 @@ export const useGame = create<Store>()(
     {
       name: "arrowna-v1",
       partialize: (s) => ({
+        tier: s.tier,
+        slots: s.slots,
+        guestCleared: s.guestCleared,
         sound: s.sound,
         guestLevel: s.guestLevel,
         guestTrace: s.guestTrace,

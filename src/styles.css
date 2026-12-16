@@ -345,19 +345,6 @@ h1 {
   margin-top: 10px;
   letter-spacing: 0.4px;
 }
-.heading-badge {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 10px;
-  color: #839374;
-  background: #ebefe2;
-  border: 1px solid #e1e8d7;
-  border-radius: 20px;
-  padding: 8px 12px;
-  align-self: flex-end;
-  margin-bottom: 6px;
-}
 .play-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 294px;
@@ -501,13 +488,15 @@ h1 {
 }
 .arrow {
   cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
   transform-box: fill-box;
   transform-origin: center;
   outline: none;
 }
-.arrow:hover > g,
-.arrow:focus-visible > g {
-  filter: brightness(0.88) drop-shadow(0 1px 3px #426f5040);
+.arrow[role="button"]:focus:not(:focus-visible) {
+  outline: none;
 }
 .arrow:focus-visible > g {
   stroke-width: 7;
@@ -2002,9 +1991,6 @@ h1 {
   .game-board {
     padding: 15px;
   }
-  .heading-badge {
-    font-size: 9px;
-  }
   .top-actions {
     gap: 13px;
   }
@@ -2074,9 +2060,6 @@ h1 {
   }
   .page-heading h1 {
     font-size: 26px;
-  }
-  .heading-badge {
-    display: none;
   }
   .play-layout {
     grid-template-columns: minmax(0, 1fr) 225px;
@@ -2959,4 +2942,90 @@ h1 {
 .game-status .timer-urgent {
   color: #c57468;
   font-weight: 600;
+}
+
+/* Keep the four save slots visible on narrow screens and in the retry dialog. */
+.tier-picker {
+  display: flex;
+  flex-shrink: 0;
+  gap: 3px;
+  padding: 4px;
+  background: #ebefe5;
+  border: 1px solid #dfe7d9;
+  border-radius: 28px;
+}
+.tier-picker button {
+  flex: 1;
+  padding: 0 16px;
+  height: 48px;
+  white-space: nowrap;
+  color: #53695e;
+  font-size: 13px;
+  border-radius: 24px;
+}
+.tier-picker small {
+  display: block;
+  margin-top: 2px;
+  font: 11px "DM Sans", sans-serif;
+  font-variant-numeric: tabular-nums;
+  opacity: .85;
+}
+.tier-picker button[aria-pressed="true"] {
+  background: var(--green);
+  color: white;
+}
+.lose-content .tier-picker {
+  margin: 14px auto 0;
+  max-width: 300px;
+}
+.board-viewport {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.board-viewport.enlarged {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.enlarged .game-board {
+  width: 200%;
+  height: 200%;
+}
+@media (max-width: 760px) {
+  .page-heading {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 16px;
+  }
+  .tier-picker button {
+    padding: 0 8px;
+  }
+}
+
+/* Preserve square cells in portrait puzzles. Use the available width on
+   phones and keep enlarged paths scrollable behind the pause overlay. */
+.board-wrap.portrait {
+  aspect-ratio: 37 / 54;
+  max-width: 540px;
+}
+.portrait .game-board {
+  padding: 0;
+}
+.portrait .arrow > g {
+  stroke-width: 7;
+}
+.portrait .arrow-hint > g > path:last-child {
+  fill: #cbad44;
+}
+.portrait .arrow:not(.arrow-hint) > g {
+  filter: brightness(.72);
+}
+.game-card:fullscreen .portrait {
+  width: min(45vh, 80vw);
+}
+@media (max-width: 600px) {
+  .portrait .enlarged .game-board {
+    width: 300%;
+    height: 300%;
+  }
 }
