@@ -97,7 +97,7 @@ test("tier migration preserves a live v2 board and a certificate from the old sc
     // Simulate an existing four-tier installation with active runs sharing
     // a level number. Only traces on the rebuilt boards must be retired.
     await db.executeMultiple(`
-      UPDATE catalog_state SET version=2;
+      UPDATE catalog_state SET version=5;
       INSERT INTO runs(id,user_id,tier,level,cycle,trace,finished,started_at,updated_at)
         VALUES('h','u',3,42,2,'[5]',0,1234,1240),('m','u',1,41,2,'[6]',1,1234,1240);
     `);

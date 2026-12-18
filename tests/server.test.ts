@@ -96,9 +96,14 @@ test("accounts, authoritative progress, cross-device resume, ranking, certificat
       409,
     );
     assert.equal((await alice.call("run", { level: 2 })).status, 403);
-    // A cached client must not bind a v2 puzzle to a fresh hard run.
-    const staleCatalog = await alice.call("run?tier=3", { level: 1, catalogVersion: 2 });
-    assert.equal(staleCatalog.status, 409);
+    // A cached client must not bind an earlier puzzle to a fresh hard run.
+    for (const catalogVersion of [2, 3, 4, 5]) {
+      const staleCatalog = await alice.call("run?tier=3", {
+        level: 1,
+        catalogVersion,
+      });
+      assert.equal(staleCatalog.status, 409);
+    }
     const level = getLevel(1),
       solution = solveLevel(level),
       run = (await alice.call("run", { level: 1 })).data;

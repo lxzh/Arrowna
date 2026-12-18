@@ -88,6 +88,21 @@ export function solveLevel(level: Level) {
   return analysis.solution;
 }
 
+// A side-by-side choice requires neighboring lanes and nearby tips.
+// Heads on the same ray can only be removed in sequence.
+function parallelHeads(a: Arrow, b: Arrow) {
+  const [dx, dy] = direction(a),
+    [u, v] = direction(b);
+  const [x, y] = a.points.at(-1)!,
+    [p, q] = b.points.at(-1)!;
+  return (
+    dx === u &&
+    dy === v &&
+    Math.abs((p - x) * dy - (q - y) * dx) === 1 &&
+    Math.abs((p - x) * dx + (q - y) * dy) <= 2
+  );
+}
+
 // A wave solution may alternate distant arrows even when a player could
 // stay in one corner. Replay the nearest available head after every move.
 // Normalize each axis separately so portrait boards use the same thresholds.
@@ -113,26 +128,131 @@ function analyzeSearch(level: Level, dependencies: Map<number, Set<number>>) {
   let near = 0,
     far = 0,
     remote = 0;
+  // Record the first legal step, even when a nearer choice wins.
+  // The initial exits are not a fork caused by a player's move.
+  const released = new Map<number, number>();
+  let parallelForks = 0,
+    parallelMoves = 0,
+    inlineMoves = 0;
+  let noUnlockMoves = 0,
+    remoteStops = 0,
+    multiUnlocks = 0,
+    totalChoices = 0,
+    maxBurst = 0,
+    inline = 1,
+    longestInline = 1,
+    laneSwitches = 0;
+  // An opening is productive only if it is the sole blocker of at
+  // least one arrow on the untouched board. Count the entrance once
+  // even if it opens several lanes. This is independent of play order.
+  const productive = new Set<number>();
+  for (const blockers of dependencies.values()) {
+    if (blockers.size === 1) {
+      const [id] = blockers;
+      if (dependencies.get(id)?.size === 0) productive.add(id);
+    }
+  }
+  let localReturns = 0,
+    forks = 0,
+    offAxisReturns = 0,
+    delayedJumps = 0,
+    peakChoices = 0,
+    singleRuns = 0,
+    longRuns = 0;
+  // Count complete stretches only, including a final stretch at the edge.
+  function finishRun() {
+    if (closeRun === 1) singleRuns++;
+    if (closeRun >= 5) longRuns++;
+  }
   for (let i = 0; i < level.arrows.length; i++) {
     let next: Arrow | undefined;
     let best = Infinity;
+    let choices = 0;
+    const fresh: Arrow[] = [];
     for (const candidate of level.arrows) {
-      if (removed.has(candidate.id)) continue;
+      // Removal is monotone, so an unlocked arrow stays available.
+      const locked = !released.has(candidate.id);
+      if (
+        removed.has(candidate.id) ||
+        (locked &&
+          ![...dependencies.get(candidate.id)!].every((id) => removed.has(id)))
+      )
+        continue;
+      if (locked) {
+        released.set(candidate.id, i);
+        fresh.push(candidate);
+      }
+      choices++;
       const gap = previous
         ? distance(previous.points.at(-1)!, candidate.points.at(-1)!)
         : 0;
-      if (
-        gap < best &&
-        [...dependencies.get(candidate.id)!].every((id) => removed.has(id))
-      ) {
+      if (gap < best) {
         next = candidate;
         best = gap;
       }
     }
     if (!next) break;
+    // Observe the previous move only when the next move exists. This
+    // excludes both the opening choices and the inevitable final stop.
+    totalChoices += choices;
+    if (i) {
+      if (fresh.length === 0) {
+        noUnlockMoves++;
+        if (best >= 0.3) remoteStops++;
+      }
+      if (fresh.length >= 3) multiUnlocks++;
+      maxBurst = Math.max(maxBurst, fresh.length);
+    }
+    // Count the unlock once, independently of which lane the player picks.
+    // Already waiting arrows cannot inflate the number of parallel forks.
+    if (i && fresh.length >= 2) {
+      forks++;
+      if (
+        fresh.some((a, index) =>
+          fresh.some((b, j) => j > index && parallelHeads(a, b)),
+        )
+      )
+        parallelForks++;
+    }
+    peakChoices = Math.max(peakChoices, choices);
     if (previous) {
+      // Exclude options waiting since the opening. The last move must
+      // unlock nothing for an off-axis return: following it gives no clue.
+      const unlockedAt = released.get(next.id)!;
+      const wait = i - unlockedAt;
+      if (unlockedAt > 0 && wait >= 2 && best >= 0.3) {
+        delayedJumps++;
+        const [x, y] = previous.points.at(-1)!,
+          [a, b] = next.points.at(-1)!;
+        if (fresh.length === 0 && Math.abs(a - x) > 1 && Math.abs(b - y) > 1) {
+          offAxisReturns++;
+          // The trigger itself must belong to the uninterrupted nearby run.
+          if (closeRun > wait) localReturns++;
+        }
+      }
+      // Both lanes must have been playable before the previous click.
+      // Track simultaneous unlocks separately from older waiting options.
+      if (unlockedAt < i && parallelHeads(previous, next)) {
+        laneSwitches++;
+        if (unlockedAt > 0 && unlockedAt === released.get(previous.id))
+          parallelMoves++;
+      }
       const [dx, dy] = direction(previous),
         [u, v] = direction(next);
+      // Following a tip on its own line is different from switching
+      // to a neighboring lane, even if both arrows point the same way.
+      const [x, y] = previous.points.at(-1)!,
+        [a, b] = next.points.at(-1)!;
+      if (
+        dx === u &&
+        dy === v &&
+        unlockedAt === i &&
+        (a - x) * dy === (b - y) * dx
+      ) {
+        inlineMoves++;
+        inline++;
+        longestInline = Math.max(longestInline, inline);
+      } else inline = 1;
       const sign = dx * v - dy * u;
       if (sign) {
         turnRun = sign === winding ? turnRun + 1 : 1;
@@ -146,7 +266,10 @@ function analyzeSearch(level: Level, dependencies: Map<number, Set<number>>) {
     if (best < 0.15 && previous) {
       near++;
       closeRun++;
-    } else closeRun = 1;
+    } else {
+      finishRun();
+      closeRun = 1;
+    }
     longestCloseRun = Math.max(longestCloseRun, closeRun);
     // A long disappearing tail can lead directly to the next head.
     // Count a search away from that path only if the entire path is distant.
@@ -163,8 +286,27 @@ function analyzeSearch(level: Level, dependencies: Map<number, Set<number>>) {
     removed.add(next.id);
     previous = next;
   }
+  finishRun();
   const transitions = Math.max(1, removed.size - 1);
   return {
+    productiveOpenings: productive.size,
+    noUnlockMoves,
+    remoteStops,
+    multiUnlocks,
+    maxBurst,
+    longestInline,
+    laneSwitches,
+    meanChoices: totalChoices / Math.max(1, removed.size),
+    parallelForks,
+    parallelMoves,
+    inlineMoves,
+    localReturns,
+    forks,
+    offAxisReturns,
+    delayedJumps,
+    peakChoices,
+    singleRuns,
+    longRuns,
     longestWinding,
     longestStraight,
     longestCloseRun,

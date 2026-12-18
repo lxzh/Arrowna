@@ -14,25 +14,31 @@ import { generateCandidate } from "./lib/level-generator.ts";
 // arrow IDs referenced by saved traces. Generate only the extra tiers.
 const catalogs: Level[][] = [];
 const reports = [];
+// Each ID gets an independent seed range, including rare combinations
+// of dense boards, early forks and long-distance returns.
+const attemptsPerLevel = 32768;
 for (let tier = 1; tier < TIERS.length; tier++) {
   const levels: Level[] = [];
   const metrics: ReturnType<typeof analyzeLevel>[] = [];
   for (let id = 1; id <= TOTAL_LEVELS; id++) {
     const difficulty = Math.floor(((id - 1) % 20) / 4);
     const target = tierTarget(tier, difficulty);
-    for (let attempt = 0; attempt < 4096 && levels.length < id; attempt++) {
+    for (
+      let attempt = 0;
+      attempt < attemptsPerLevel && levels.length < id;
+      attempt++
+    ) {
       // Disjoint seed ranges allow deterministic regeneration by tier and ID.
       const seed = Math.imul(
-        (tier * TOTAL_LEVELS + id) * 4096 + attempt,
+        (tier * TOTAL_LEVELS + id) * attemptsPerLevel + attempt,
         104729,
       );
       const level = generateCandidate(
         target.size,
         difficulty,
         seed,
-        target.openings,
-        target.height,
         target.minArrows,
+        target.height,
       );
       // A chain cannot have more waves than arrows. Reject short boards
       // without paying for the full solver on tall grids.
@@ -41,38 +47,54 @@ for (let tier = 1; tier < TIERS.length; tier++) {
         level.arrows.length > target.maxArrows
       )
         continue;
-      const m = analyzeLevel(level);
+      // Shuffle IDs so serialization order cannot reveal a forced sequence.
+      level.arrows = level.arrows
+        .map((a) => ({ a, key: Math.sin(seed + a.id) }))
+        .sort((a, b) => a.key - b.key)
+        .map(({ a }, id) => ({ ...a, id }));
+      level.id = id;
+      level.version = CATALOG_VERSION;
+      const verified = analyzeLevel(level);
+      // Tie-breaking depends on the final order. Measure the published
+      // layout once, including which openings immediately unlock a route.
       if (
-        m.openingMoves === target.openings &&
-        m.dependencyDepth >= target.minDepth &&
-        m.dependencyDepth <= target.maxDepth &&
-        m.inwardRatio >= target.minInward &&
-        m.coverage >= target.minCoverage &&
-        m.turningRatio >= target.minTurning &&
-        m.solvable
+        verified.openingMoves >= target.minOpenings &&
+        verified.openingMoves <= target.maxOpenings &&
+        verified.productiveOpenings >= 1 &&
+        verified.productiveOpenings < verified.openingMoves &&
+        verified.dependencyDepth >= target.minDepth &&
+        verified.dependencyDepth <= target.maxDepth &&
+        verified.inwardRatio >= target.minInward &&
+        verified.coverage >= target.minCoverage &&
+        verified.turningRatio >= target.minTurning &&
+        verified.solvable &&
+        verified.forks >= target.minForks &&
+        verified.inlineMoves > 0 &&
+        verified.inlineMoves <= verified.arrowCount * target.maxInlineRatio &&
+        verified.longestInline <= target.maxInline &&
+        verified.noUnlockMoves >= verified.arrowCount * target.minStopRatio &&
+        verified.remoteStops >= target.minRemoteStops &&
+        verified.multiUnlocks >= target.minBursts &&
+        verified.laneSwitches >= target.minParallelOptions &&
+        verified.parallelForks >= target.minParallel &&
+        verified.parallelMoves >= target.minParallel &&
+        verified.forks > verified.parallelForks &&
+        verified.delayedJumps >= target.minDelayed &&
+        verified.offAxisReturns >= target.minReturns &&
+        verified.localReturns >= target.minLocalReturns &&
+        verified.singleRuns >= target.minSingleRuns &&
+        verified.longRuns >= target.minLongRuns &&
+        verified.longestWinding <= target.maxWinding &&
+        verified.longestStraight <= target.maxStraight &&
+        verified.longestCloseRun <= target.maxRun &&
+        verified.longestLocalRun <= target.maxRun &&
+        verified.farRatio >= target.minFar &&
+        verified.remoteRatio >= target.minRemote
       ) {
-        // Shuffle IDs so serialization order cannot reveal a forced sequence.
-        level.arrows = level.arrows
-          .map((a) => ({ a, key: Math.sin(seed + a.id) }))
-          .sort((a, b) => a.key - b.key)
-          .map(({ a }, id) => ({ ...a, id }));
-        level.id = id;
-        level.version = CATALOG_VERSION;
-        const verified = analyzeLevel(level);
-        // Tie-breaking depends on the final order, so test the published IDs.
-        if (
-          verified.longestWinding <= target.maxWinding &&
-          verified.longestStraight <= target.maxStraight &&
-          verified.longestCloseRun <= target.maxRun &&
-          verified.longestLocalRun <= target.maxRun &&
-          verified.farRatio >= target.minFar &&
-          verified.remoteRatio >= target.minRemote
-        ) {
-          if (!replay(level, verified.solution).done)
-            throw Error(`Replay failed: ${tier}/${id}`);
-          metrics.push(verified);
-          levels.push(level);
-        }
+        if (!replay(level, verified.solution).done)
+          throw Error(`Replay failed: ${tier}/${id}`);
+        metrics.push(verified);
+        levels.push(level);
       }
     }
     if (levels.length !== id) throw Error(`Generation failed: ${tier}/${id}`);
@@ -83,12 +105,30 @@ for (let tier = 1; tier < TIERS.length; tier++) {
     (
       [
         "openingMoves",
+        "productiveOpenings",
+        "noUnlockMoves",
+        "remoteStops",
+        "multiUnlocks",
+        "maxBurst",
+        "meanChoices",
+        "longestInline",
+        "laneSwitches",
         "arrowCount",
         "dependencyDepth",
         "initialFreeRatio",
         "inwardRatio",
         "coverage",
         "turningRatio",
+        "forks",
+        "parallelForks",
+        "parallelMoves",
+        "inlineMoves",
+        "peakChoices",
+        "delayedJumps",
+        "offAxisReturns",
+        "localReturns",
+        "singleRuns",
+        "longRuns",
         "longestStraight",
         "longestWinding",
         "longestCloseRun",

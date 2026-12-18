@@ -7,6 +7,8 @@ import {
   available,
   scoreFor,
   CATALOG_VERSION,
+  type Level,
+  type Point,
 } from "../shared/game.ts";
 import { analyzeLevel, solveLevel } from "../server/level-analysis.ts";
 import { qualityTarget } from "../server/level-quality.ts";
@@ -99,6 +101,7 @@ test("every extra tier meets its opening, depth, area and arrow budgets", async 
   const { tierTarget } = await import("../server/level-quality.ts");
   const layouts = new Set<string>();
   for (const [tier, levels] of catalogs.entries()) {
+    const openingCounts = new Set<number>();
     for (const level of levels) {
       // Ignore color and serialization order when looking for repeated puzzles.
       const key = level.arrows
@@ -112,7 +115,20 @@ test("every extra tier meets its opening, depth, area and arrow budgets", async 
       const m = analyzeLevel(level);
       assert.equal(level.size, target.size);
       assert.equal(level.height, target.height);
-      assert.equal(m.openingMoves, target.openings);
+      openingCounts.add(m.openingMoves);
+      assert.ok(
+        m.openingMoves >= target.minOpenings &&
+          m.openingMoves <= target.maxOpenings,
+      );
+      // Check each opening independently against the same untouched board.
+      // Two partial blockers do not count as two productive first moves.
+      const starts = available(level, []);
+      const productive = starts.filter((first) =>
+        available(level, [first]).some((id) => !starts.includes(id)),
+      );
+      assert.equal(starts.length, m.openingMoves);
+      assert.equal(productive.length, m.productiveOpenings);
+      assert.ok(productive.length > 0 && productive.length < starts.length);
       assert.ok(
         m.arrowCount >= target.minArrows && m.arrowCount <= target.maxArrows,
       );
@@ -133,22 +149,32 @@ test("every extra tier meets its opening, depth, area and arrow budgets", async 
       assert.ok(
         m.farRatio >= target.minFar && m.remoteRatio >= target.minRemote,
       );
-      // A wave per arrow proves there are no branches even late in the puzzle.
+      // A fork must be caused by play. Extra opening choices and
+      // continually following the last move do not satisfy these gates.
+      assert.ok(m.forks >= target.minForks && m.peakChoices >= 3);
+      assert.ok(m.multiUnlocks >= target.minBursts && m.maxBurst >= 3);
+      assert.ok(m.noUnlockMoves >= m.arrowCount * target.minStopRatio);
+      assert.ok(m.remoteStops >= target.minRemoteStops);
+      assert.ok(
+        m.longestWinding <= target.maxWinding &&
+          m.longestStraight <= target.maxStraight,
+      );
+      // Verify a mix on the actual nearest route. Parallel choices must
+      // be usable side by side while independent remote forks still exist.
+      assert.ok(m.inlineMoves > 0 && m.forks > m.parallelForks);
+      assert.ok(m.parallelForks >= target.minParallel);
+      assert.ok(m.parallelMoves >= target.minParallel);
+      assert.ok(m.laneSwitches >= target.minParallelOptions);
+      assert.ok(m.longestInline <= target.maxInline);
+      assert.ok(m.inlineMoves <= m.arrowCount * target.maxInlineRatio);
+      assert.ok(m.delayedJumps >= target.minDelayed);
+      assert.ok(m.offAxisReturns >= target.minReturns);
+      assert.ok(m.localReturns >= target.minLocalReturns);
+      assert.ok(m.singleRuns >= target.minSingleRuns);
+      assert.ok(m.longRuns >= target.minLongRuns);
       if (tier === 3) {
-        assert.equal(m.dependencyDepth, m.arrowCount);
-        assert.ok(m.longestWinding <= 14 && m.longestStraight <= 6);
-        // Independently check each five-move window on the only legal path.
-        // A change of quadrant alone would not guarantee a meaningful jump.
-        const heads = m.solution.map((id) => level.arrows[id].points.at(-1)!);
-        for (let i = 4; i < heads.length; i++) {
-          const window = heads.slice(i - 4, i + 1);
-          const xs = window.map(([x]) => x),
-            ys = window.map(([, y]) => y);
-          assert.ok(
-            Math.max(...xs) - Math.min(...xs) > level.size / 4 ||
-              Math.max(...ys) - Math.min(...ys) > level.height! / 4,
-          );
-        }
+        assert.ok(m.dependencyDepth < m.arrowCount);
+        assert.ok(m.localReturns >= 1 && m.longestCloseRun >= 5);
       }
       const cells = new Set<number>();
       for (const arrow of level.arrows) {
@@ -172,6 +198,8 @@ test("every extra tier meets its opening, depth, area and arrow budgets", async 
       }
       assert.ok(replay(level, m.solution).done);
     }
+    // Guard against all boards settling on the same entrance count.
+    if (tier) assert.ok(openingCounts.size >= 4);
   }
   assert.equal(layouts.size, 4000);
 });
@@ -205,6 +233,9 @@ test("a local chain crossing a quadrant boundary still counts as a streak", () =
   };
   const m = analyzeLevel(board);
   assert.equal(m.longestLocalRun, 5);
+  assert.equal(m.inlineMoves, 4);
+  assert.equal(m.parallelForks, 0);
+  assert.equal(m.parallelMoves, 0);
   assert.equal(m.longestCloseRun, 5);
   assert.equal(m.farRatio, 0);
   assert.equal(m.remoteRatio, 0);
@@ -220,4 +251,149 @@ test("a local chain crossing a quadrant boundary still counts as a streak", () =
   const adjacent = analyzeLevel(remote);
   assert.equal(adjacent.farRatio, 1);
   assert.equal(adjacent.remoteRatio, 0);
+});
+
+test("a fork stays playable while the nearby chain ends without unlocking anything", () => {
+  // Removing 0 opens both 1 and 3. After 1 and 2 the distant arrow
+  // remains available, away from the last head's row and column.
+  const level: Level = {
+    id: 1,
+    size: 30,
+    difficulty: 0,
+    arrows: [
+      ...[13, 11, 9].map((x, id) => ({
+        id,
+        color: 0,
+        points: [
+          [x - 1, 8],
+          [x, 8],
+        ] as [number, number][],
+      })),
+      {
+        id: 3,
+        color: 0,
+        points: [
+          [12, 25],
+          [12, 24],
+        ],
+      },
+    ],
+  };
+  assert.deepEqual(available(level, []), [0]);
+  assert.deepEqual(available(level, [0]), [1, 3]);
+  assert.deepEqual(available(level, [0, 1]), [2, 3]);
+  assert.deepEqual(available(level, [0, 1, 2]), [3]);
+  assert.ok(replay(level, [0, 3, 1, 2]).done);
+  assert.ok(replay(level, [0, 1, 2, 3]).done);
+  const m = analyzeLevel(level);
+  assert.equal(m.forks, 1);
+  assert.equal(m.peakChoices, 2);
+  assert.equal(m.delayedJumps, 1);
+  assert.equal(m.offAxisReturns, 1);
+  assert.equal(m.localReturns, 1);
+  assert.equal(m.singleRuns, 1);
+  // A distant opening may also wait, but it was never a second route
+  // released by the local chain.
+  level.arrows[3].points = [
+    [20, 25],
+    [20, 24],
+  ];
+  const open = analyzeLevel(level);
+  assert.equal(open.openingMoves, 2);
+  assert.equal(open.forks, 0);
+  assert.equal(open.delayedJumps, 0);
+  assert.equal(open.localReturns, 0);
+});
+
+test("neighboring lanes can be played in either order or combined with a chain", () => {
+  // Arrow 0 spans two rows. Only the upper row has a continuation,
+  // so choosing 1 first lets the player switch lanes or stay in line.
+  const arrow = (id: number, tail: Point, head: Point) => ({
+    id,
+    color: 0,
+    points: [tail, head],
+  });
+  const board: Level = {
+    id: 1,
+    size: 16,
+    difficulty: 0,
+    arrows: [
+      arrow(0, [10, 7], [10, 8]),
+      arrow(1, [7, 7], [8, 7]),
+      arrow(2, [7, 8], [8, 8]),
+      arrow(3, [5, 7], [6, 7]),
+    ],
+  };
+  assert.deepEqual(available(board, []), [0]);
+  assert.deepEqual(available(board, [0]), [1, 2]);
+  assert.deepEqual(available(board, [0, 1]), [2, 3]);
+  assert.deepEqual(available(board, [0, 2]), [1]);
+  for (const order of [
+    [0, 1, 2, 3],
+    [0, 2, 1, 3],
+    [0, 1, 3, 2],
+  ]) {
+    assert.ok(replay(board, order).done);
+  }
+  const m = analyzeLevel(board);
+  assert.equal(m.parallelForks, 1);
+  assert.equal(m.parallelMoves, 1);
+
+  // A neighboring arrow already free at the opening is not a shared unlock.
+  const shifted: Level = {
+    ...board,
+    arrows: [arrow(0, [10, 6], [10, 7]), ...board.arrows.slice(1)],
+  };
+  const independent = analyzeLevel(shifted);
+  assert.equal(independent.openingMoves, 2);
+  assert.equal(independent.parallelForks, 0);
+  assert.equal(independent.parallelMoves, 0);
+});
+
+test("an empty branch leads back to a different entrance which opens three lanes", () => {
+  // The first tip is far from the vertical path across the other three
+  // exits. Clearing it leaves exactly one choice until that path is gone.
+  const board: Level = {
+    id: 1,
+    size: 20,
+    difficulty: 0,
+    arrows: [
+      {
+        id: 0,
+        color: 0,
+        points: [
+          [1, 1],
+          [0, 1],
+        ],
+      },
+      {
+        id: 1,
+        color: 0,
+        points: [
+          [14, 10],
+          [14, 11],
+          [14, 12],
+        ],
+      },
+      ...[10, 11, 12].map((y, index) => ({
+        id: index + 2,
+        color: 0,
+        points: [
+          [11, y],
+          [12, y],
+        ] as Point[],
+      })),
+    ],
+  };
+  assert.deepEqual(available(board, []), [0, 1]);
+  assert.deepEqual(available(board, [0]), [1]);
+  assert.deepEqual(available(board, [0, 1]), [2, 3, 4]);
+  assert.ok(replay(board, [1, 4, 2, 3, 0]).done);
+  const m = analyzeLevel(board);
+  assert.equal(m.productiveOpenings, 1);
+  assert.equal(m.maxBurst, 3);
+  assert.equal(m.multiUnlocks, 1);
+  assert.equal(m.noUnlockMoves, 3);
+  assert.equal(m.remoteStops, 1);
+  assert.equal(m.parallelForks, 1);
 });

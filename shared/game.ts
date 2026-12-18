@@ -17,13 +17,15 @@ export type GameState = {
   history: number[];
   done: boolean;
 };
-export const CATALOG_VERSION = 3;
-// Only the beginner board and its arrow IDs survived the v2 → v3 change.
+export const CATALOG_VERSION = 6;
+// Beginner boards retain the same arrow IDs across catalogs 2 through 6.
 // An absent version belongs to the incompatible original catalog.
 export function compatibleCatalog(version: unknown, tier: Tier) {
   return (
     version === CATALOG_VERSION ||
-    (CATALOG_VERSION === 3 && tier === 0 && version === 2)
+    (CATALOG_VERSION === 6 &&
+      tier === 0 &&
+      (version === 2 || version === 3 || version === 4 || version === 5))
   );
 }
 export const TOTAL_LEVELS = 1000;

@@ -419,7 +419,12 @@ test("guest slots preserve moves, unlocks and deadlines on switching and failed 
   }
 });
 
-test("v2 guest slots retain beginner moves and reopen only changed puzzles", async () => {
+for (const version of [2, 3, 4, 5]) {
+  test(`v${version} guest slots retain beginner moves and reopen only changed puzzles`, () =>
+    verifyGuestUpgrade(version));
+}
+
+async function verifyGuestUpgrade(guestCatalogVersion: number) {
   const { useGame } = await import("../src/store.ts");
   const { getLevel } = await import("../server/catalog.ts");
   const original = globalThis.fetch;
@@ -435,7 +440,7 @@ test("v2 guest slots retain beginner moves and reopen only changed puzzles", asy
       guestCleared: 6,
       guestStarted: started,
       guestTrace: [0],
-      guestCatalogVersion: 2,
+      guestCatalogVersion,
     };
     useGame.setState({
       ...slot,
@@ -456,4 +461,4 @@ test("v2 guest slots retain beginner moves and reopen only changed puzzles", asy
   } finally {
     globalThis.fetch = original;
   }
-});
+}
