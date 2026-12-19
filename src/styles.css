@@ -23,6 +23,9 @@
   font-synthesis: none;
   font-weight: 400;
   --green: #276b5d;
+  --board: #fff;
+  --grid-dot: #a9b9b3;
+  --caption: #7d897e;
   --muted: #92998f;
   --line: #e9eae1;
   --cream: #f5f5ef;
@@ -470,7 +473,7 @@ h1 {
 .board-wrap {
   width: 100%;
   aspect-ratio: 1;
-  background: #fff;
+  background: var(--board);
   border: 1px solid #e7eadd;
   border-radius: 9px;
   position: relative;
@@ -501,10 +504,19 @@ h1 {
 .arrow:focus-visible > g {
   stroke-width: 7;
 }
-.arrow-hint > g {
-  filter: drop-shadow(0 0 5px #f0d76b);
-  stroke: #cbad44;
-  animation: hintPulse 1s infinite;
+/* Keep tap feedback separate from the explicit hint. Only a requested
+   hint changes the contrast of the rest of the board. */
+.show-hint .arrow:not(.arrow-hint, .arrow-missed) {
+  opacity: .34;
+}
+.arrow-hint:not(.arrow-missed) > g {
+  stroke: #e85e0c;
+  filter: drop-shadow(0 0 4px #ffd584);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hint-hand {
+    animation: point 0.85s ease-in-out infinite alternate;
+  }
 }
 .board-corner {
   position: absolute;
@@ -644,14 +656,15 @@ h1 {
   position: absolute;
   top: -4px;
   right: 1px;
-  color: #a18a53;
-  background: #f3e8bf;
+  color: #72460d;
+  background: #ffdc82;
   border: 2px solid #fdfefb;
   border-radius: 50%;
-  min-width: 17px;
-  height: 17px;
+  min-width: 20px;
+  height: 20px;
   padding: 0 3px;
-  font-size: 8px;
+  font-size: 11px;
+  font-weight: 700;
   display: grid;
   place-items: center;
 }
@@ -1823,8 +1836,8 @@ h1 {
   margin: 10px 0 17px;
 }
 .lose-content > p {
-  font-size: 11px;
-  color: #a6ad96;
+  font-size: 12px;
+  color: #64736a;
   line-height: 1.9;
   margin-bottom: 25px;
 }
@@ -1835,7 +1848,8 @@ h1 {
   position: fixed;
   bottom: 32px;
   left: 50%;
-  transform: translateX(-50%);
+  /* Keep centering separate from the animated vertical transform. */
+  translate: -50% 0;
   display: flex;
   gap: 10px;
   align-items: center;
@@ -1910,10 +1924,9 @@ h1 {
     opacity: 1;
   }
 }
-@keyframes hintPulse {
-  50% {
-    filter: drop-shadow(0 0 9px #ddc655);
-    opacity: 0.55;
+@keyframes point {
+  to {
+    transform: translateY(4px);
   }
 }
 @media (min-width: 1550px) {
@@ -2436,7 +2449,7 @@ h1 {
   .top-actions {
     gap: 10px;
   }
-  .top-actions > .icon-button {
+  .top-actions > .icon-button:not(.theme-button) {
     display: none;
   }
   .profile-button {
@@ -3014,10 +3027,10 @@ h1 {
 .portrait .arrow > g {
   stroke-width: 7;
 }
-.portrait .arrow-hint > g > path:last-child {
-  fill: #cbad44;
+.arrow-hint:not(.arrow-missed) > g > path:last-child {
+  fill: #e85e0c;
 }
-.portrait .arrow:not(.arrow-hint) > g {
+.portrait .arrow:not(.arrow-hint, .arrow-missed) > g {
   filter: brightness(.72);
 }
 .game-card:fullscreen .portrait {
@@ -3027,5 +3040,133 @@ h1 {
   .portrait .enlarged .game-board {
     width: 300%;
     height: 300%;
+  }
+}
+
+/* Keep the meter independent of the board's zoom and scroll position.
+   Reserve space for the counters so the track stays still between hits. */
+.combo-meter {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: #607267;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  margin: 0 auto 12px;
+  width: 100%;
+  max-width: 550px;
+  white-space: nowrap;
+}
+.combo-meter b,
+.daily-entry,
+.daily-entry span,
+.daily-content > div {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--green);
+}
+.combo-meter b {
+  min-width: 68px;
+}
+.combo-meter strong {
+  min-width: 62px;
+}
+.combo-meter > span:last-child {
+  margin-left: auto;
+  min-width: 84px;
+  text-align: right;
+}
+.combo-meter.running strong {
+  color: #ad580d;
+}
+.energy-track {
+  flex: 1;
+  height: 7px;
+  background: #e5ede5;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.energy-track i {
+  display: block;
+  height: 100%;
+  transform-origin: left;
+  background: #efa745;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .energy-track i {
+    transition: transform .2s linear;
+  }
+}
+.daily-entry {
+  border-radius: 20px;
+  padding: 8px 12px;
+  background: #e5eee1;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.daily-entry span {
+  border-left: 1px solid #bdcec1;
+  padding-left: 8px;
+  margin-left: 3px;
+}
+.daily-entry:hover {
+  background: #d7e8d6;
+}
+.daily-content > div {
+  gap: 14px;
+  font-size: 15px;
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+}
+.daily-content svg {
+  flex-shrink: 0;
+}
+.daily-content b {
+  font-size: 12px;
+  margin-left: auto;
+  white-space: nowrap;
+}
+.daily-content small,
+.daily-content p {
+  display: block;
+  margin: 5px 0 0;
+  color: #64736a;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.daily-content .button {
+  margin-top: 20px;
+  width: 100%;
+}
+.combo-record {
+  font-size: 14px;
+  color: var(--green);
+  margin-bottom: 12px;
+}
+.lose-content .button + .button {
+  margin-top: 10px;
+}
+@media (max-width: 480px) {
+  .combo-meter {
+    gap: 6px;
+    font-size: 11px;
+  }
+  .combo-meter strong {
+    min-width: 50px;
+  }
+  .combo-meter > span:last-child {
+    min-width: 68px;
+  }
+  .profile-button > span:not(.avatar) {
+    display: none;
+  }
+  .daily-entry {
+    padding: 7px 9px;
+  }
+}
+@media (max-width: 360px) {
+  .daily-entry span {
+    display: none;
   }
 }

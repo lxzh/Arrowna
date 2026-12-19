@@ -1,6 +1,8 @@
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
   type ReactNode,
@@ -30,6 +32,9 @@ import {
   VolumeX,
   ZoomIn,
   ZoomOut,
+  Moon,
+  Sun,
+  Scan,
   Maximize2,
   Minimize2,
   HelpCircle,
@@ -52,9 +57,18 @@ import {
   X,
   CheckCircle2,
   MapPin,
+  CalendarCheck,
+  Ticket,
+  Zap,
 } from "lucide-react";
-import { useGame } from "./store";
-import { ArrowPath } from "./components/ArrowPath";
+import { useGame, currentWallet } from "./store";
+import { checkedIn, HINT_LIMIT } from "../shared/rewards";
+import {
+  ComboMeter,
+  comboLabel,
+  HintPointer,
+} from "./components/RoundFeedback";
+import { ArrowPath, MISSED_COLOR } from "./components/ArrowPath";
 import {
   available,
   canRemove,
@@ -73,6 +87,18 @@ import { Dialog } from "./components/ui/Dialog";
 import { Button } from "./components/ui/Button";
 import { downloadCertificate } from "./certificate";
 import { sound } from "./audio";
+import { CELL_SIZE } from "./game/arrow-flight";
+
+// Phones, touch tablets and embedded browsers may expose a fullscreen
+// method without allowing a normal HTML element to use it.
+const compactScreen = "(max-width: 800px), (pointer: coarse)";
+function prefersFocus() {
+  return (
+    typeof document === "undefined" ||
+    !document.fullscreenEnabled ||
+    window.matchMedia(compactScreen).matches
+  );
+}
 type Page = "play" | "levels" | "ranking" | "awards";
 type Modal =
   | null
@@ -81,7 +107,23 @@ type Modal =
   | "settings"
   | "profile"
   | "reset"
+  | "daily"
   | "journey";
+const modalCopy = {
+  auth: ["为你的旅程，留一个位置。", "一个账号，随时随地继续解谜。"],
+  help: ["每个方向，都有答案。", "规则很简单，给自己一点观察的时间。"],
+  settings: ["调整你的快乐节奏", "找到最适合你的游戏方式。"],
+  profile: ["我的解谜档案", "在这里，看看一路走来的小小突破。"],
+  reset: [
+    "再换一个角度试试？",
+    "本关的箭头与生命将重置，已完成的关卡记录会保留。",
+  ],
+  journey: [
+    "新的旅程，新的方向。",
+    "保留证书和历史最佳排名，从第一关重新出发。",
+  ],
+  daily: ["每日签到", "每天可领取一次，北京时间零点刷新。"],
+};
 const time = (n: number) =>
   `${Math.floor(n / 60)
     .toString()
@@ -258,31 +300,103 @@ export default function App() {
     [rankTime, setRankTime] = useState<Date | null>(null),
     [chapter, setChapter] = useState(0),
     [hint, setHint] = useState<number | null>(null),
-    [wrong, setWrong] = useState<number | null>(null),
+    [shaking, setShaking] = useState<number | null>(null),
     [toast, setToast] = useState(""),
     [now, setNow] = useState(Date.now()),
     [zoomed, setZoomed] = useState(false),
     [fullscreen, setFullscreen] = useState(false),
+    [compact, setCompact] = useState(prefersFocus),
+    [focused, setFocused] = useState(false),
     [flightPending, setFlightPending] = useState(false),
     [resultDismissed, setResultDismissed] = useState(false);
   const reduced = !!useReducedMotion();
+  const scrollBeforeFocus = useRef<number | null>(null);
+  const focusControl = !fullscreen && (compact || focused);
+  const themeLabel = game.dark ? "切换到白天模式" : "切换到暗夜模式";
+  const themeButton = (
+    <button
+      type="button"
+      className="icon-button theme-button"
+      onClick={game.toggleTheme}
+      title={themeLabel}
+      aria-label={themeLabel}
+    >
+      {game.dark ? <Sun size={19} /> : <Moon size={18} />}
+    </button>
+  );
+  // Apply the palette above the app shell so portal dialogs and the
+  // browser toolbar change together, including on a saved-game reload.
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = game.dark ? "dark" : "light";
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute("content", game.dark ? "#111b1a" : "#f5f5ef");
+  }, [game.dark]);
+  useLayoutEffect(() => {
+    // Removing navigation changes the page height. Restore scroll after
+    // the original layout is back, without remounting the active board.
+    if (focused) window.scrollTo(0, 0);
+    else if (scrollBeforeFocus.current !== null) {
+      window.scrollTo(0, scrollBeforeFocus.current);
+      scrollBeforeFocus.current = null;
+    }
+  }, [focused]);
+  function toggleFocus() {
+    if (!focused) scrollBeforeFocus.current = window.scrollY;
+    setFocused(!focused);
+  }
+  async function toggleFullscreen() {
+    if (document.fullscreenElement) {
+      await document.exitFullscreen();
+      return;
+    }
+    try {
+      await document.querySelector(".game-card")?.requestFullscreen();
+    } catch (error) {
+      // Webviews may reject a fullscreen request even when it is enabled.
+      console.warn("Fullscreen unavailable, using focus mode", error);
+      setCompact(true);
+      toggleFocus();
+    }
+  }
+  const wallet = currentWallet(game);
+  // Loading a slot can finish between timer ticks. The first frame must
+  // not show more time than the round allows, including after a reset.
+  const clock = Math.max(
+    now + game.clockOffset,
+    (game.deadline ?? 0) - roundDuration(game.tier),
+  );
+  const signed = checkedIn(wallet, clock);
+  const times = game.run ? game.run.times : game.guestTimes;
   const state = useMemo(() => {
     try {
-      return game.level ? replay(game.level, game.trace) : null;
+      return game.level
+        ? replay(game.level, game.trace, {
+            times,
+            wallet,
+            accepted: game.trace.length,
+          })
+        : null;
     } catch {
       return null;
     }
-  }, [game.level, game.trace]);
+  }, [game.level, game.trace, times, wallet]);
+  const lives = state?.lives ?? 3;
+  const hintsLeft = Math.max(0, HINT_LIMIT - (state?.hints ?? 0));
+  const bestLabel = comboLabel(state?.combo.best ?? 0);
   const secondsLeft =
     game.deadline === null
       ? roundDuration(game.tier) / 1000
       : Math.max(
           0,
-          Math.ceil(
-            (game.deadline - (game.completedAt ?? now + game.clockOffset)) /
-              1000,
-          ),
+          Math.ceil((game.deadline - (game.completedAt ?? clock)) / 1000),
         );
+  // Scale the dot with the board density, keeping it narrower than the
+  // arrow stroke. A tile offset of half a cell centers the whole circle
+  // on each arrow coordinate instead of clipping it at a tile boundary.
+  const dotRadius = game.level?.height
+    ? 3.4
+    : Math.min(2.5, (game.level?.size ?? 10) * 0.13);
   const remaining = game.level
     ? game.level.arrows.length - (state?.removed.length || 0)
     : 0;
@@ -354,6 +468,9 @@ export default function App() {
       if (document.hidden) useGame.setState({ paused: true });
     };
     document.addEventListener("visibilitychange", visibility);
+    const screenQuery = window.matchMedia(compactScreen);
+    const updateMode = () => setCompact(prefersFocus());
+    screenQuery.addEventListener("change", updateMode);
     const fs = () => setFullscreen(!!document.fullscreenElement);
     document.addEventListener("fullscreenchange", fs);
     const timer = setInterval(() => {
@@ -365,6 +482,7 @@ export default function App() {
       clearInterval(timer);
       window.removeEventListener("online", online);
       document.removeEventListener("visibilitychange", visibility);
+      screenQuery.removeEventListener("change", updateMode);
       document.removeEventListener("fullscreenchange", fs);
     };
   }, []);
@@ -377,11 +495,11 @@ export default function App() {
   }, [game.tier]);
   useEffect(() => {
     setZoomed(false);
-    setWrong(null);
+    setShaking(null);
     setResultDismissed(false);
     setFlightPending(false);
     setHint(null);
-  }, [game.tier, game.level?.id, game.run?.id]);
+  }, [game.tier, game.level?.id, game.run?.id, game.guestStarted]);
   useEffect(() => {
     if (state?.done && !game.timedOut) {
       if (game.sound) sound("win");
@@ -396,13 +514,14 @@ export default function App() {
   }, [toast]);
   useEffect(() => {
     if (hint !== null) {
-      const t = setTimeout(() => setHint(null), 4500);
+      const t = setTimeout(() => setHint(null), 9000);
       return () => clearTimeout(t);
     }
   }, [hint]);
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement)?.matches("input,textarea") || modal) return;
+      if (e.key === "Escape") setFocused(false);
       if (
         e.key.toLowerCase() === "p" &&
         page === "play" &&
@@ -424,24 +543,24 @@ export default function App() {
       live.sync === "conflict"
     )
       return;
-    const current = replay(live.level, live.trace);
-    if (current.done || current.mistakes === 3 || current.removed.includes(id))
-      return;
+    const current = replay(live.level, live.trace, {
+      accepted: live.trace.length,
+    });
+    if (current.done || !current.lives || current.removed.includes(id)) return;
     const ok = canRemove(live.level, id, current.removed);
+    if (!game.act(id)) return;
     if (ok) setFlightPending(true);
-    game.act(id);
-    setHint(null);
+    if (ok || current.lives === 1) setHint(null);
     if (game.sound) sound(ok ? "remove" : "error");
     if (!ok) {
-      setWrong(id);
-      setTimeout(() => setWrong(null), 450);
+      setShaking(id);
+      setTimeout(() => setShaking(null), 450);
     }
   }
   function getHint() {
-    if (!game.level || !state) return;
+    if (!game.level || !state || !hintsLeft || hint !== null) return;
     const possible = available(game.level, state.removed);
-    if (possible.length) {
-      game.act("hint");
+    if (possible.length && game.act("hint")) {
       setHint(possible[0]);
     }
   }
@@ -451,6 +570,7 @@ export default function App() {
       setPage("play");
     } else {
       setResultDismissed(true);
+      setFocused(false);
       setPage("awards");
     }
   }
@@ -469,23 +589,39 @@ export default function App() {
     );
     canvas.height = 1160 + extraHeight;
     const c = canvas.getContext("2d")!;
-    c.fillStyle = "#f6f6ef";
+    const palette = getComputedStyle(document.documentElement);
+    c.fillStyle = palette.getPropertyValue("--cream");
     c.fillRect(0, 0, 1000, canvas.height);
-    c.fillStyle = "#22675b";
+    c.fillStyle = palette.getPropertyValue("--green");
     c.font = "bold 42px sans-serif";
     c.fillText("↗ arrowna.", 65, 85);
-    c.fillStyle = "#7d897e";
+    c.fillStyle = palette.getPropertyValue("--caption");
     c.font = "24px sans-serif";
     c.fillText(`第 ${game.level.id} / 1000 关 · ${TIERS[game.tier]}`, 65, 140);
-    c.fillStyle = "#fff";
+    c.fillStyle = palette.getPropertyValue("--board");
     c.fillRect(50, 180, 900, 900 + extraHeight);
+    // Draw guides first so they never interrupt the exported arrow lines.
+    c.fillStyle = palette.getPropertyValue("--grid-dot");
+    for (let row = 0; row < (game.level.height ?? game.level.size); row++) {
+      for (let col = 0; col < game.level.size; col++) {
+        c.beginPath();
+        c.arc(
+          100 + col * unit,
+          230 + row * unit,
+          (unit * dotRadius) / CELL_SIZE,
+          0,
+          2 * Math.PI,
+        );
+        c.fill();
+      }
+    }
     for (const a of game.level.arrows.filter(
       (a) => !state.removed.includes(a.id),
     )) {
       const ps = a.points.map(([x, y]) => [100 + x * unit, 230 + y * unit]);
       c.beginPath();
       ps.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y)));
-      c.strokeStyle = COLORS[a.color];
+      c.strokeStyle = state.missed.has(a.id) ? MISSED_COLOR : COLORS[a.color];
       c.lineWidth = Math.min(9, unit * 0.22);
       c.lineCap = "round";
       c.lineJoin = "round";
@@ -500,7 +636,7 @@ export default function App() {
         c.moveTo(u - (dy * unit) / 3, v + (dx * unit) / 3);
         c.lineTo(h[0] + dx * unit * 0.22, h[1] + dy * unit * 0.22);
         c.lineTo(u + (dy * unit) / 3, v - (dx * unit) / 3);
-        c.fillStyle = COLORS[a.color];
+        c.fillStyle = c.strokeStyle;
         c.fill();
         continue;
       }
@@ -516,7 +652,7 @@ export default function App() {
       );
       c.stroke();
     }
-    c.fillStyle = "#7d897e";
+    c.fillStyle = palette.getPropertyValue("--caption");
     c.font = "21px sans-serif";
     c.fillText(
       `已消除 ${state.removed.length}/${game.level.arrows.length} · 给思绪一点留白`,
@@ -536,7 +672,7 @@ export default function App() {
     { id: "awards" as Page, label: "我的成就", icon: Award },
   ];
   return (
-    <div className="app-shell">
+    <div className={focused ? "app-shell is-focused" : "app-shell"}>
       <aside className="sidebar">
         <Logo />
         <div className="sidebar-label">一点专注，一点快乐</div>
@@ -597,11 +733,25 @@ export default function App() {
                   ? "进度冲突"
                   : "云端已连接"}
             </span>
+            <button
+              className="daily-entry"
+              onClick={() => setModal("daily")}
+              disabled={game.busy}
+            >
+              <CalendarCheck size={16} />
+              {signed ? "已签到" : "签到"}
+              <span aria-label={`复活券 ${wallet.tickets} 张`}>
+                <Ticket size={15} />
+                {wallet.tickets}
+              </span>
+            </button>
+            {!focused && !fullscreen && themeButton}
             <IconButton label="游戏设置" onClick={() => setModal("settings")}>
               <Settings2 size={19} />
             </IconButton>
             <button
               className="profile-button"
+              aria-label={game.profile?.name || "登录 / 注册"}
               onClick={() => setModal(game.profile ? "profile" : "auth")}
             >
               <span className="avatar">
@@ -685,22 +835,13 @@ export default function App() {
                       </h2>
                     </div>
                   </div>
-                  <div
-                    className="lives"
-                    aria-label={`剩余 ${3 - (state?.mistakes || 0)} 次机会`}
-                  >
+                  <div className="lives" aria-label={`剩余 ${lives} 次机会`}>
                     {[0, 1, 2].map((i) => (
                       <Heart
                         key={i}
                         size={23}
-                        fill={
-                          i < 3 - (state?.mistakes || 0)
-                            ? "currentColor"
-                            : "none"
-                        }
-                        className={
-                          i >= 3 - (state?.mistakes || 0) ? "empty" : ""
-                        }
+                        fill={i < lives ? "currentColor" : "none"}
+                        className={i >= lives ? "empty" : ""}
                       />
                     ))}
                   </div>
@@ -719,43 +860,59 @@ export default function App() {
                         {zoomed ? <ZoomOut size={17} /> : <ZoomIn size={17} />}
                       </IconButton>
                     )}
-                    <IconButton
-                      label={game.sound ? "关闭音效" : "开启音效"}
-                      onClick={game.setSound}
-                    >
-                      {game.sound ? (
-                        <Volume2 size={17} />
-                      ) : (
-                        <VolumeX size={17} />
-                      )}
-                    </IconButton>
-                    <IconButton
-                      label="保存游戏截图"
-                      onClick={() => safe(capture)}
-                    >
-                      <Camera size={17} />
-                    </IconButton>
-                    <IconButton
-                      label={fullscreen ? "退出全屏" : "全屏游戏"}
-                      onClick={() =>
-                        safe(async () => {
-                          if (document.fullscreenElement)
-                            await document.exitFullscreen();
-                          else
-                            await document
-                              .querySelector(".game-card")
-                              ?.requestFullscreen();
-                        })
-                      }
-                    >
-                      {fullscreen ? (
-                        <Minimize2 size={17} />
-                      ) : (
-                        <Maximize2 size={17} />
-                      )}
-                    </IconButton>
+                    {(focused || fullscreen) && themeButton}
+                    {!focused && (
+                      <IconButton
+                        label={game.sound ? "关闭音效" : "开启音效"}
+                        onClick={game.setSound}
+                      >
+                        {game.sound ? (
+                          <Volume2 size={17} />
+                        ) : (
+                          <VolumeX size={17} />
+                        )}
+                      </IconButton>
+                    )}
+                    {!focused && (
+                      <IconButton
+                        label="保存游戏截图"
+                        onClick={() => safe(capture)}
+                      >
+                        <Camera size={17} />
+                      </IconButton>
+                    )}
+                    {focusControl ? (
+                      <button
+                        type="button"
+                        className="focus-button"
+                        aria-pressed={focused}
+                        onClick={toggleFocus}
+                      >
+                        {focused ? <Minimize2 size={16} /> : <Scan size={16} />}
+                        {focused ? "退出清屏" : "清屏"}
+                      </button>
+                    ) : (
+                      <IconButton
+                        label={fullscreen ? "退出全屏" : "全屏游戏"}
+                        onClick={() => safe(toggleFullscreen)}
+                      >
+                        {fullscreen ? (
+                          <Minimize2 size={17} />
+                        ) : (
+                          <Maximize2 size={17} />
+                        )}
+                      </IconButton>
+                    )}
                   </div>
                 </div>
+                {state && (
+                  <ComboMeter
+                    combo={state.combo}
+                    wallet={wallet}
+                    now={clock}
+                    ended={state.done || game.timedOut || !lives}
+                  />
+                )}
                 <div
                   className={`board-wrap ${game.level?.height ? "portrait" : ""} ${game.paused ? "is-paused" : ""}`}
                 >
@@ -771,15 +928,14 @@ export default function App() {
                       key={`${game.tier}-${game.level.id}`}
                     >
                       <svg
-                        className="game-board"
-                        viewBox={`0 0 ${(game.level.size + 1) * 36} ${((game.level.height ?? game.level.size) + 1) * 36}`}
+                        className={
+                          hint === null ? "game-board" : "game-board show-hint"
+                        }
+                        viewBox={`0 0 ${(game.level.size + 1) * CELL_SIZE} ${((game.level.height ?? game.level.size) + 1) * CELL_SIZE}`}
                         aria-label={`第 ${game.level.id} 关箭头棋盘`}
                         style={{
                           pointerEvents:
-                            game.busy ||
-                            game.paused ||
-                            game.timedOut ||
-                            state?.mistakes === 3
+                            game.busy || game.paused || game.timedOut || !lives
                               ? "none"
                               : "auto",
                         }}
@@ -787,18 +943,28 @@ export default function App() {
                         <defs>
                           <pattern
                             id="dots"
-                            width="36"
-                            height="36"
+                            x={CELL_SIZE / 2}
+                            y={CELL_SIZE / 2}
+                            width={CELL_SIZE}
+                            height={CELL_SIZE}
                             patternUnits="userSpaceOnUse"
                           >
-                            <circle cx="0" cy="0" r="1.2" fill="#e5e9e0" />
+                            <circle
+                              cx={CELL_SIZE / 2}
+                              cy={CELL_SIZE / 2}
+                              r={dotRadius}
+                              fill="var(--grid-dot)"
+                            />
                           </pattern>
                         </defs>
                         <rect
-                          x="18"
-                          y="18"
-                          width={game.level.size * 36}
-                          height={(game.level.height ?? game.level.size) * 36}
+                          x={CELL_SIZE / 2}
+                          y={CELL_SIZE / 2}
+                          pointerEvents="none"
+                          width={game.level.size * CELL_SIZE}
+                          height={
+                            (game.level.height ?? game.level.size) * CELL_SIZE
+                          }
                           fill="url(#dots)"
                         />
                         <AnimatePresence
@@ -814,11 +980,15 @@ export default function App() {
                                 level={game.level!}
                                 remove={remove}
                                 highlight={hint === a.id}
-                                wrong={wrong === a.id}
+                                missed={state?.missed.has(a.id) ?? false}
+                                shaking={shaking === a.id}
                                 reduced={reduced}
                               />
                             ))}
                         </AnimatePresence>
+                        {hint !== null && (
+                          <HintPointer id={hint} level={game.level} />
+                        )}
                       </svg>
                     </div>
                   )}
@@ -893,10 +1063,14 @@ export default function App() {
                   <button
                     className="hint-control"
                     onClick={getHint}
+                    aria-label={`提示，剩余 ${hintsLeft} 次`}
                     disabled={
+                      !hintsLeft ||
+                      hint !== null ||
+                      game.sync === "conflict" ||
                       !state ||
                       state.done ||
-                      state.mistakes === 3 ||
+                      !lives ||
                       game.timedOut ||
                       game.paused ||
                       game.busy
@@ -905,15 +1079,17 @@ export default function App() {
                     <span className="control-icon">
                       <Lightbulb size={23} />
                     </span>
-                    <span>给点提示</span>
-                    <span className="control-badge">{state?.hints || 0}</span>
+                    <span>{hintsLeft ? "给点提示" : "提示用完"}</span>
+                    <span className="control-badge">{hintsLeft}</span>
                   </button>
                   <button
-                    onClick={() => game.act("undo")}
+                    onClick={() => {
+                      if (game.act("undo")) setHint(null);
+                    }}
                     disabled={
                       !state?.history.length ||
                       state.done ||
-                      state.mistakes === 3 ||
+                      !lives ||
                       game.timedOut ||
                       game.paused ||
                       game.busy
@@ -928,10 +1104,7 @@ export default function App() {
                   <button
                     onClick={() => useGame.setState({ paused: !game.paused })}
                     disabled={
-                      game.busy ||
-                      game.timedOut ||
-                      state?.done ||
-                      state?.mistakes === 3
+                      game.busy || game.timedOut || state?.done || !lives
                     }
                   >
                     <span className="control-icon">
@@ -1144,6 +1317,11 @@ export default function App() {
                       key={id}
                       className={`level-tile ${done ? "tile-done" : ""} ${id === game.level?.id ? "tile-current" : ""}`}
                       disabled={locked || game.busy}
+                      title={
+                        completed?.bestCombo !== undefined
+                          ? comboLabel(completed.bestCombo)
+                          : undefined
+                      }
                       onClick={() =>
                         safe(async () => {
                           await game.load(id);
@@ -1462,33 +1640,45 @@ export default function App() {
         onOpenChange={(open) => {
           if (!open) setModal(null);
         }}
-        title={
-          modal === "auth"
-            ? "为你的旅程，留一个位置。"
-            : modal === "help"
-              ? "每个方向，都有答案。"
-              : modal === "settings"
-                ? "调整你的快乐节奏"
-                : modal === "profile"
-                  ? "我的解谜档案"
-                  : modal === "reset"
-                    ? "再换一个角度试试？"
-                    : "新的旅程，新的方向。"
-        }
-        description={
-          modal === "auth"
-            ? "一个账号，随时随地继续解谜。"
-            : modal === "help"
-              ? "规则很简单，给自己一点观察的时间。"
-              : modal === "settings"
-                ? "找到最适合你的游戏方式。"
-                : modal === "profile"
-                  ? "在这里，看看一路走来的小小突破。"
-                  : modal === "reset"
-                    ? "本关的箭头与生命将重置，已完成的关卡记录会保留。"
-                    : "保留证书和历史最佳排名，从第一关重新出发。"
-        }
+        title={modal ? modalCopy[modal][0] : ""}
+        description={modal ? modalCopy[modal][1] : ""}
       >
+        {modal === "daily" && (
+          <div className="daily-content">
+            <div>
+              <Ticket size={23} />
+              <span>
+                复活券 +1<small>用完爱心后，可恢复 1 颗心</small>
+              </span>
+              <b>持有 {wallet.tickets} 张</b>
+            </div>
+            <div>
+              <Zap size={23} />
+              <span>
+                今日体力 +1<small>连击期间，每次成功消除刷新至 11 秒</small>
+              </span>
+            </div>
+            <p>
+              复活券可累积，额外体力仅当天有效。
+              {!game.profile && "访客奖励仅保存在本机。"}
+            </p>
+            <Button
+              disabled={game.busy || signed}
+              onClick={() =>
+                safe(async () => {
+                  const claimed = await game.checkIn();
+                  setNow(Date.now());
+                  setModal(null);
+                  setToast(
+                    claimed ? "签到成功，复活券 +1，今日体力 +1" : "今日已签到",
+                  );
+                })
+              }
+            >
+              {signed ? "今日已签到" : "签到领取"}
+            </Button>
+          </div>
+        )}
         {modal === "auth" && <Auth onClose={() => setModal(null)} />}
         {modal === "help" && (
           <div className="help-content">
@@ -1506,8 +1696,13 @@ export default function App() {
               },
               {
                 n: "03",
-                title: "慢慢来，别着急",
-                desc: "每局有 3 次机会，时限随难度变化。暂停和离线也计时，点错扣一颗心；提示会高亮可消除箭头，撤销可找回上一步。提示不消耗生命，但会影响积分与星级。",
+                title: "爱心与提示",
+                desc: "每局有 3 颗心和 3 次提示。点错扣 1 颗心，用完可消耗复活券恢复 1 颗。提示会影响星级和积分。暂停和离线也计时。",
+              },
+              {
+                n: "04",
+                title: "保持连击",
+                desc: "3 秒内消除两支箭头即可开启连击。之后每次成功消除刷新 10 秒倒计时，签到当天延长至 11 秒。倒计时结束、撤销或爱心耗尽会中断连击。",
               },
             ].map((x) => (
               <div className="help-step" key={x.n}>
@@ -1693,6 +1888,7 @@ export default function App() {
               <strong>{state?.mistakes || 0}</strong>失误次数
             </span>
           </div>
+          <div className="combo-record">本局{bestLabel}</div>
           <p className="fine-print">
             {game.profile
               ? game.sync === "saved"
@@ -1712,7 +1908,7 @@ export default function App() {
         </div>
       </Dialog>
       <Dialog
-        open={(game.timedOut || state?.mistakes === 3) && modal === null}
+        open={(game.timedOut || !lives) && modal === null}
         onOpenChange={(open) => {
           if (!open) setModal("reset");
         }}
@@ -1722,17 +1918,49 @@ export default function App() {
         description={
           game.timedOut
             ? "本局时间已到，重新开始即可再次挑战。"
-            : "有时答案就在下一次尝试。准备好再来一次了吗？"
+            : "爱心已用完，复活后可继续当前进度。"
         }
       >
         <div className="lose-content">
           {game.timedOut ? <Timer size={44} /> : <Heart size={44} />}
+          <div className="combo-record">本局{bestLabel}</div>
           <p>
             {game.timedOut
-              ? "未在时限内通关，本局不计分；重新开始后恢复全部时间和 3 颗心。"
-              : "本关机会已用完，重新开始即可恢复 3 颗心。"}
+              ? "本局不计分，重新开始后恢复全部时间和 3 颗心。"
+              : `持有 ${wallet.tickets} 张复活券。每张恢复 1 颗心，剩余时间和提示次数不变。`}
           </p>
+          {game.sync === "conflict" && (
+            <Button disabled={game.busy} onClick={() => safe(game.refresh)}>
+              载入云端进度
+            </Button>
+          )}
+          {!game.timedOut && game.sync !== "conflict" && wallet.tickets > 0 && (
+            <Button disabled={game.busy} onClick={() => safe(game.revive)}>
+              <Ticket size={17} />
+              使用 1 张复活券
+            </Button>
+          )}
+          {game.run && !game.profile && (
+            <Button disabled={game.busy} onClick={() => setModal("auth")}>
+              重新登录
+            </Button>
+          )}
+          {!game.timedOut &&
+            !wallet.tickets &&
+            !signed &&
+            (!game.run || game.profile) && (
+              <Button disabled={game.busy} onClick={() => setModal("daily")}>
+                <CalendarCheck size={17} />
+                签到领复活券
+              </Button>
+            )}
           <Button
+            disabled={game.busy}
+            variant={
+              game.timedOut || (!wallet.tickets && signed)
+                ? "primary"
+                : "secondary"
+            }
             onClick={() =>
               safe(async () => {
                 await game.load(game.level!.id, true);

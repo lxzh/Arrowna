@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 import { database } from "../server/db.ts";
 import { createApi } from "../server/app.ts";
 import { getLevel } from "../server/catalog.ts";
-import { CATALOG_VERSION } from "../shared/game.ts";
+import { canRemove, CATALOG_VERSION } from "../shared/game.ts";
 import { solveLevel } from "../server/level-analysis.ts";
 test("accounts, authoritative progress, cross-device resume, ranking, certificate and restart", async () => {
   const dir = mkdtempSync(join(tmpdir(), "arrowna-")),
@@ -181,6 +181,15 @@ test("accounts, authoritative progress, cross-device resume, ranking, certificat
       revision: 0,
     });
     assert.equal((await alice.call("me")).data.completed.length, 1);
+    // A replay still has a per-attempt record without a second ranking entry.
+    const repeated = (
+      await db.execute({
+        sql: "SELECT finished,best_combo_count FROM runs WHERE id=?",
+        args: [replayRun.id],
+      })
+    ).rows[0];
+    assert.equal(repeated.finished, 2);
+    assert.equal(repeated.best_combo_count, 0);
     // A reset invalidates the previous device's run, so it cannot overwrite the new one.
     const stale = (await alice.call("run", { level: 2 })).data;
     const reset = (await device.call("run", { level: 2, reset: true })).data;
@@ -354,6 +363,79 @@ test("accounts, authoritative progress, cross-device resume, ranking, certificat
     );
     assert.equal((await alice.call("restart?tier=3", {})).data.cycle, 2);
     assert.equal((await alice.call("me?tier=2")).data.unlocked, 2);
+    // Daily rewards belong to the account, including across concurrent
+    // devices playing different tiers. Only one claim can be credited.
+    const claims = await Promise.all([
+      alice.call("checkin", {}),
+      device.call("checkin?tier=3", {}),
+    ]);
+    assert.equal(claims.filter((c) => c.data.claimed).length, 1);
+    assert.equal((await device.call("me?tier=2")).data.wallet.tickets, 1);
+    const attempt = (await alice.call("run", { level: 1 })).data;
+    const save = (trace: unknown[], revision = 0, times?: number[]) =>
+      alice.call("save", { id: attempt.id, trace, times, revision });
+    const blocked = level.arrows.find((a) => !canRemove(level, a.id, []))!.id;
+    const lost = ["hint", "hint", "hint", blocked, blocked, blocked];
+    assert.equal((await save(Array(4).fill("hint"))).status, 400);
+    assert.equal((await save(["revive"])).status, 400);
+    assert.equal((await save([...lost, "revive"])).status, 400);
+    const times = lost.map(() => attempt.started);
+    assert.equal((await save(lost, 0, times)).status, 200);
+    const revived = [...lost, "revive"];
+    const spent = await save(revived, 1);
+    assert.equal(spent.data.profile.wallet.tickets, 0);
+    // A lost response can be retried without spending again.
+    assert.equal((await save(revived, 1)).data.revision, 2);
+    const again = [...revived, blocked];
+    assert.equal((await save(again, 2)).status, 200);
+    assert.equal((await save([...again, "revive"], 3)).status, 409);
+    assert.equal((await device.call("checkin", {})).data.wallet.tickets, 0);
+    // Simulate the next reward day without changing the system clock.
+    await db.execute({
+      sql: "UPDATE wallets SET claimed_at=claimed_at-86400000 WHERE user_id=?",
+      args: [uid],
+    });
+    assert.equal((await alice.call("checkin", {})).data.wallet.tickets, 1);
+    await db.execute({
+      sql: "UPDATE runs SET started_at=started_at-200000 WHERE id=?",
+      args: [attempt.id],
+    });
+    const lateRevive = await save([...again, "revive"], 3);
+    assert.equal(lateRevive.data.expired, true);
+    assert.equal(lateRevive.data.profile.wallet.tickets, 1);
+    // Record the longest chain with the win, preserving saved times.
+    const fresh = (await alice.call("run", { level: 1, reset: true })).data;
+    await db.execute({
+      sql: "UPDATE runs SET started_at=started_at-5000 WHERE id=?",
+      args: [fresh.id],
+    });
+    const stamps = solution.map((_, i) =>
+      i ? fresh.started : fresh.started - 3000,
+    );
+    const first = {
+      id: fresh.id,
+      revision: 0,
+      trace: solution.slice(0, 1),
+      times: stamps.slice(0, 1),
+    };
+    assert.equal((await alice.call("save", first)).status, 200);
+    assert.equal(
+      (
+        await alice.call("save", {
+          ...first,
+          revision: 1,
+          times: [fresh.started],
+        })
+      ).status,
+      400,
+    );
+    const timed = await alice.call("save", {
+      id: fresh.id,
+      trace: solution,
+      times: stamps,
+      revision: 1,
+    });
+    assert.equal(timed.data.profile.completed[0].bestCombo, solution.length);
     await alice.call("logout", {});
     assert.equal((await alice.call("me")).data, null);
     // A second connection sees committed durable records, independent of API memory.

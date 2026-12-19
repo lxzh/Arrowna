@@ -2,19 +2,23 @@ import { useEffect, useMemo, useRef } from "react";
 import { animate, motion, usePresence } from "motion/react";
 import { COLORS, direction, type Arrow, type Level } from "../../shared/game";
 import { createArrowFlight } from "../game/arrow-flight";
+// Use the same persistent mistake color in the board and its export.
+export const MISSED_COLOR = "#d45b62";
 export function ArrowPath({
   arrow,
   level,
   remove,
   highlight,
-  wrong,
+  missed,
+  shaking,
   reduced,
 }: {
   arrow: Arrow;
   level: Level;
   remove: (id: number) => void;
   highlight: boolean;
-  wrong: boolean;
+  missed: boolean;
+  shaking: boolean;
   reduced: boolean;
 }) {
   const [present, safeToRemove] = usePresence();
@@ -30,12 +34,17 @@ export function ArrowPath({
     ),
     initial = flight.frame(0),
     [dx, dy] = direction(arrow);
-  // A hint can point outside the visible portion of an enlarged board.
-  // Reveal just the head, leaving normal arrow clicks free of focus effects.
+  // Center clipped hints when the player has scrolled to the controls or
+  // zoomed in. Leave a visible target in place to avoid moving the board.
   useEffect(() => {
-    if (highlight && present && head.current?.closest(".enlarged")) {
-      head.current.scrollIntoView({ block: "nearest", inline: "nearest" });
-    }
+    if (!highlight || !present || !head.current) return;
+    const { top, bottom } = head.current.getBoundingClientRect();
+    if (
+      head.current.closest(".enlarged") ||
+      top < 48 ||
+      bottom > window.innerHeight - 88
+    )
+      head.current.scrollIntoView({ block: "center", inline: "center" });
   }, [highlight, present]);
   useEffect(() => {
     const draw = (advance: number) => {
@@ -60,14 +69,15 @@ export function ArrowPath({
     });
     return () => animation.stop();
   }, [present, flight, reduced]);
-  const color = present && wrong ? "#d45b62" : COLORS[arrow.color];
+  // Only the shake is transient. The line stays red as it flies out.
+  const color = missed ? MISSED_COLOR : COLORS[arrow.color];
   return (
     <motion.g
       role={present ? "button" : undefined}
       tabIndex={present ? 0 : -1}
       aria-hidden={!present}
       aria-label={`箭头 ${arrow.id + 1}，向${dx === 1 ? "右" : dx === -1 ? "左" : dy === 1 ? "下" : "上"}`}
-      className={`arrow ${present && highlight ? "arrow-hint" : ""}`}
+      className={`arrow ${present && highlight ? "arrow-hint" : ""} ${missed ? "arrow-missed" : ""}`}
       style={{ pointerEvents: present ? "auto" : "none" }}
       // Pointer interaction must not leave a focus ring on an SVG path.
       // Tab navigation retains the keyboard focus indicator.
@@ -82,7 +92,7 @@ export function ArrowPath({
         }
       }}
       initial={false}
-      animate={present && wrong ? { x: [0, 4, -4, 3, -3, 0] } : { x: 0 }}
+      animate={present && shaking ? { x: [0, 4, -4, 3, -3, 0] } : { x: 0 }}
       transition={{ duration: reduced ? 0 : 0.22 }}
     >
       {present && (

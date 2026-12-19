@@ -1,3 +1,4 @@
+import { claimDaily, emptyWallet, type Wallet } from "../shared/rewards";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import {
@@ -17,6 +18,7 @@ type Run = {
   owner: string;
   level: number;
   trace: Action[];
+  times?: number[];
   revision: number;
   started?: number;
 };
@@ -25,6 +27,7 @@ type Run = {
 type GuestSlot = {
   guestLevel: number;
   guestTrace: Action[];
+  guestTimes?: number[];
   guestStarted: number | null;
   guestCatalogVersion: number;
   guestCleared: number;
@@ -33,6 +36,8 @@ type Store = GuestSlot & {
   tier: Tier;
   slots: Partial<Record<Tier, GuestSlot>>;
   switchTier: (tier: Tier) => Promise<void>;
+  dark: boolean;
+  toggleTheme: () => void;
   sound: boolean;
   setSound: () => void;
   profile: Profile | null;
@@ -52,22 +57,53 @@ type Store = GuestSlot & {
   authenticate: (route: string, body: unknown) => Promise<void>;
   logout: () => Promise<void>;
   load: (id: number, reset?: boolean, tier?: Tier) => Promise<void>;
-  act: (a: Action) => void;
+  guestWallet: Wallet;
+  checkIn: () => Promise<boolean>;
+  revive: () => Promise<void>;
+  act: (a: Exclude<Action, "revive">) => boolean;
   flush: () => Promise<void>;
   refresh: () => Promise<void>;
   restart: () => Promise<void>;
 };
+// An expired login can still have a pending cloud run. Never mix its
+// inventory with the guest balance stored on this device.
+export function currentWallet(game: Store) {
+  return game.profile?.wallet ?? (game.run ? emptyWallet : game.guestWallet);
+}
+
+// Keep action indices stable for saved rounds without timing information.
+// A clock correction after reconnecting must not reorder accepted moves.
+function appendTime(game: Store) {
+  const saved = game.run ? game.run.times : game.guestTimes;
+  const times = game.trace.map((_, i) => saved?.[i] ?? 0);
+  times.push(
+    Math.max(
+      times.at(-1) ?? 0,
+      game.run?.started ?? 0,
+      Date.now() + game.clockOffset,
+    ),
+  );
+  return times;
+}
+
 let chain: Promise<void> = Promise.resolve();
 export const useGame = create<Store>()(
   persist(
     (set, get) => ({
       tier: 0,
       slots: {},
+      guestWallet: emptyWallet,
       guestCleared: 0,
       switchTier: async (tier) => {
         if (get().busy || tier === get().tier) return;
         await get().load(1, false, tier);
       },
+      // Default to the device appearance until a local preference exists.
+      // Display settings are independent of accounts and difficulty slots.
+      dark:
+        typeof window !== "undefined" &&
+        !!window.matchMedia?.("(prefers-color-scheme: dark)").matches,
+      toggleTheme: () => set((s) => ({ dark: !s.dark })),
       sound: true,
       setSound: () => set((s) => ({ sound: !s.sound })),
       guestLevel: 1,
@@ -94,9 +130,8 @@ export const useGame = create<Store>()(
           Date.now() + clockOffset < deadline
         )
           return;
-        const state = replay(level, trace);
-        if (!state.done && state.mistakes < 3)
-          set({ timedOut: true, paused: false });
+        const state = replay(level, trace, { accepted: trace.length });
+        if (!state.done) set({ timedOut: true, paused: false });
       },
       error: "",
       hydrate: async () => {
@@ -215,7 +250,8 @@ export const useGame = create<Store>()(
             guestCatalogVersion,
             guestCleared,
           } = current;
-          const active = {
+          const active: GuestSlot = {
+            guestTimes: current.guestTimes,
             guestLevel,
             guestTrace,
             guestStarted,
@@ -255,6 +291,7 @@ export const useGame = create<Store>()(
             const r = await request<{
               id: string;
               trace: Action[];
+              times?: number[];
               revision: number;
               started: number;
               serverNow: number;
@@ -305,6 +342,7 @@ export const useGame = create<Store>()(
               completedAt: null,
               guestLevel: id,
               guestTrace: trace,
+              guestTimes: trace.length ? slot.guestTimes : [],
               sync: "guest",
             });
           }
@@ -317,21 +355,127 @@ export const useGame = create<Store>()(
           set({ busy: false });
         }
       },
+      checkIn: async () => {
+        if (get().busy) return false;
+        if (!get().run && !get().profile) {
+          const current = get().guestWallet;
+          const guestWallet = claimDaily(current, Date.now());
+          set({ guestWallet });
+          return guestWallet !== current;
+        }
+        // Wait for pending saves so an older profile cannot overwrite
+        // the credited balance when it returns from the server.
+        set({ busy: true });
+        try {
+          await get().flush();
+          const profile = get().profile;
+          if (!profile) throw Error("请重新登录后签到");
+          const { wallet, claimed } = await request<{
+            wallet: Wallet;
+            claimed: boolean;
+          }>("checkin", {});
+          const current = get().profile;
+          if (current?.id !== profile.id) return false;
+          set({ profile: { ...current, wallet } });
+          return claimed;
+        } finally {
+          set({ busy: false });
+        }
+      },
+      revive: async () => {
+        get().tick();
+        const game = get(),
+          wallet = currentWallet(game);
+        if (game.busy || game.timedOut || !game.level || !wallet.tickets)
+          return;
+        if (
+          replay(game.level, game.trace, { accepted: game.trace.length }).lives
+        )
+          return;
+        set({ busy: true });
+        try {
+          // Save the last mistake first. A revive is a separate, retryable
+          // action and never extends the round or restores hint credits.
+          await get().flush();
+          get().tick();
+          const { run, tier, sync, timedOut } = get();
+          if (timedOut) return;
+          const trace: Action[] = [...game.trace, "revive"],
+            times = appendTime(game);
+          if (!run) {
+            set({
+              guestWallet: { ...wallet, tickets: wallet.tickets - 1 },
+              trace,
+              guestTrace: trace,
+              guestTimes: times,
+              paused: false,
+            });
+            return;
+          }
+          if (sync !== "saved") throw Error("请先同步本局进度");
+          // Only show the recovered heart after the server commits both
+          // changes. A retry may return a different accepted timestamp.
+          const result = await request<{
+            profile: Profile;
+            revision: number;
+            expired?: boolean;
+          }>(tierRoute("save", tier), {
+            id: run.id,
+            trace,
+            times,
+            revision: run.revision,
+            catalogVersion: CATALOG_VERSION,
+          });
+          if (get().run?.id !== run.id) return;
+          if (result.expired) {
+            set({ timedOut: true, paused: false, profile: result.profile });
+            return;
+          }
+          const active = result.profile.active;
+          set({
+            profile: result.profile,
+            run: {
+              ...run,
+              trace,
+              times: active?.id === run.id ? active.times : times,
+              revision: result.revision,
+            },
+            trace,
+            paused: false,
+          });
+          get().tick();
+        } catch (e) {
+          if (e instanceof ApiError && e.status === 409)
+            set({ sync: "conflict", error: e.message });
+          if (e instanceof ApiError && e.status === 401)
+            set({ profile: null, sync: "offline", error: e.message });
+          throw e;
+        } finally {
+          set({ busy: false });
+        }
+      },
       act: (a) => {
         get().tick();
         const { level, trace, run, paused, busy, sync, timedOut } = get();
-        if (!level || paused || busy || timedOut || sync === "conflict") return;
+        if (!level || paused || busy || timedOut || sync === "conflict")
+          return false;
+        const times = appendTime(get());
         const next = [...trace, a];
         let state;
         try {
-          state = replay(level, next);
+          state = replay(level, next, {
+            times,
+            wallet: currentWallet(get()),
+            accepted: trace.length,
+          });
         } catch {
-          return;
+          return false;
         }
         set({
           trace: next,
           completedAt: state.done ? Date.now() + get().clockOffset : null,
-          run: run ? { ...run, trace: next } : null,
+          run: run ? { ...run, trace: next, times } : null,
+          guestTimes: run ? get().guestTimes : times,
           // Replaying an earlier puzzle must not relock later levels.
           guestCleared:
             !run && state.done
@@ -341,6 +485,7 @@ export const useGame = create<Store>()(
           sync: run ? "saving" : "guest",
         });
         if (run) void get().flush();
+        return true;
       },
       flush: async () => {
         chain = chain
@@ -362,9 +507,11 @@ export const useGame = create<Store>()(
                 profile: Profile;
                 expired?: boolean;
                 trace?: Action[];
+                times?: number[];
               }>(tierRoute("save", get().tier), {
                 id: run.id,
                 trace: run.trace,
+                times: run.times,
                 revision: run.revision,
                 // The server still rejects stale clients. Upgrade only a known
                 // compatible local trace before submitting it to this catalog.
@@ -380,7 +527,12 @@ export const useGame = create<Store>()(
               if (result.expired) {
                 const trace = result.trace || [];
                 set({
-                  run: { ...current, trace, revision: result.revision },
+                  run: {
+                    ...current,
+                    trace,
+                    times: result.times,
+                    revision: result.revision,
+                  },
                   trace,
                   profile: result.profile,
                   sync: "saved",
@@ -444,9 +596,12 @@ export const useGame = create<Store>()(
         tier: s.tier,
         slots: s.slots,
         guestCleared: s.guestCleared,
+        dark: s.dark,
         sound: s.sound,
         guestLevel: s.guestLevel,
         guestTrace: s.guestTrace,
+        guestTimes: s.guestTimes,
+        guestWallet: s.guestWallet,
         guestStarted: s.guestStarted,
         guestCatalogVersion: s.guestCatalogVersion,
         run: s.run,

@@ -7,7 +7,8 @@ import {
 } from "node:crypto";
 import { promisify } from "node:util";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { Client } from "@libsql/client";
+import type { Client, Transaction } from "@libsql/client";
+import { dayStart, emptyWallet, type Wallet } from "../shared/rewards.ts";
 import { initialize } from "./db.ts";
 import { getLevel } from "./catalog.ts";
 import {
@@ -49,6 +50,8 @@ async function passwordMatches(password: string, stored: string) {
     Buffer.from(hash, "hex"),
   );
 }
+// Allow a timestamp alongside each of the 10,000 permitted actions.
+const MAX_BODY_SIZE = 240000;
 async function readBody(req: IncomingMessage) {
   if (!req.headers["content-type"]?.startsWith("application/json"))
     fail(415, "请求必须使用 JSON");
@@ -58,7 +61,7 @@ async function readBody(req: IncomingMessage) {
       typeof parsed === "object" &&
       parsed !== null &&
       !Array.isArray(parsed) &&
-      JSON.stringify(parsed).length <= 100000
+      JSON.stringify(parsed).length <= MAX_BODY_SIZE
     )
       return parsed as Record<string, unknown>;
     fail(400, "请求格式错误");
@@ -66,7 +69,7 @@ async function readBody(req: IncomingMessage) {
   let text = "";
   for await (const chunk of req) {
     text += chunk;
-    if (text.length > 100000) fail(413, "请求过大");
+    if (text.length > MAX_BODY_SIZE) fail(413, "请求过大");
   }
   try {
     const value = JSON.parse(text || "{}");
@@ -77,6 +80,53 @@ async function readBody(req: IncomingMessage) {
     fail(400, "请求格式错误");
   }
 }
+// Rewards are shared across all tiers and journeys of one account.
+async function walletFor(
+  db: Client | Transaction,
+  uid: string,
+): Promise<Wallet> {
+  const row = (
+    await db.execute({
+      sql: "SELECT tickets,claimed_at AS claimedAt,previous_claim AS previousClaim FROM wallets WHERE user_id=?",
+      args: [uid],
+    })
+  ).rows[0];
+  return row
+    ? {
+        tickets: Number(row.tickets),
+        claimedAt: Number(row.claimedAt),
+        previousClaim: Number(row.previousClaim),
+      }
+    : emptyWallet;
+}
+
+// Timestamps are for personal records only. They never affect score or
+// extend the server deadline. Preserve accepted timestamps across retries.
+function moveTimes(
+  input: unknown,
+  saved: number[],
+  trace: Action[],
+  start: number,
+  now: number,
+) {
+  if (
+    input !== undefined &&
+    (!Array.isArray(input) || input.length !== trace.length)
+  )
+    fail(400, "操作时间格式错误");
+  let last = start;
+  return trace.map((_, i) => {
+    const at = Array.isArray(input) ? input[i] : (saved[i] ?? 0);
+    if (i < saved.length && at !== saved[i])
+      fail(400, "已保存的操作时间不能修改");
+    if (at === 0) return 0;
+    if (!Number.isSafeInteger(at) || at < last || at > now)
+      fail(400, "操作时间无效");
+    last = at;
+    return at;
+  });
+}
+
 export function createApi(db: Client) {
   let ready: Promise<void> | undefined;
   // Beginner progress remains in users so existing accounts need no backfill.
@@ -105,13 +155,13 @@ export function createApi(db: Client) {
     }
     const completed = (
       await db.execute({
-        sql: "SELECT level,score,stars,elapsed FROM runs WHERE user_id=? AND tier=? AND cycle=? AND finished=1 ORDER BY level",
+        sql: "SELECT level,score,stars,elapsed,best_combo_count AS bestCombo FROM runs WHERE user_id=? AND tier=? AND cycle=? AND finished=1 ORDER BY level",
         args: [id, tier, Number(user.cycle)],
       })
     ).rows;
     const active = (
       await db.execute({
-        sql: "SELECT id,level,trace,revision,started_at AS started FROM runs WHERE user_id=? AND tier=? AND cycle=? AND finished=0 ORDER BY updated_at DESC LIMIT 1",
+        sql: "SELECT id,level,trace,times,revision,started_at AS started FROM runs WHERE user_id=? AND tier=? AND cycle=? AND finished=0 ORDER BY updated_at DESC LIMIT 1",
         args: [id, tier, Number(user.cycle)],
       })
     ).rows[0];
@@ -126,8 +176,13 @@ export function createApi(db: Client) {
       tier,
       catalogVersion: CATALOG_VERSION,
       completed,
+      wallet: await walletFor(db, id),
       active: active
-        ? { ...active, trace: JSON.parse(String(active.trace)) }
+        ? {
+            ...active,
+            trace: JSON.parse(String(active.trace)),
+            times: JSON.parse(String(active.times)),
+          }
         : null,
       certificates,
     };
@@ -291,6 +346,24 @@ export function createApi(db: Client) {
         }
         if (!user) fail(401, "请先登录，保存你的云端进度");
         const uid = String(user.id);
+        if (route === "checkin" && mutating) {
+          await readBody(req);
+          // The conditional upsert serializes simultaneous clicks and
+          // devices. Repeating a request returns the current balance.
+          const now = Date.now();
+          const result = await db.execute({
+            sql: `INSERT INTO wallets(user_id,tickets,claimed_at) VALUES(?,1,?)
+              ON CONFLICT(user_id) DO UPDATE SET tickets=tickets+1,
+              previous_claim=claimed_at,claimed_at=excluded.claimed_at WHERE claimed_at<?`,
+            args: [uid, now, dayStart(now)],
+          });
+          if (result.rowsAffected) console.info("Daily rewards claimed");
+          send({
+            wallet: await walletFor(db, uid),
+            claimed: !!result.rowsAffected,
+          });
+          return true;
+        }
         if (route === "logout" && mutating) {
           const token = /\barrowna_session=([a-f0-9]{64})\b/.exec(
             req.headers.cookie || "",
@@ -332,7 +405,7 @@ export function createApi(db: Client) {
             if (level > Number(fresh.unlocked)) fail(403, "关卡尚未解锁");
             const existing = (
               await tx.execute({
-                sql: "SELECT id,trace,revision,started_at AS started FROM runs WHERE user_id=? AND tier=? AND cycle=? AND level=? AND finished=0 ORDER BY updated_at DESC LIMIT 1",
+                sql: "SELECT id,trace,times,revision,started_at AS started FROM runs WHERE user_id=? AND tier=? AND cycle=? AND level=? AND finished=0 ORDER BY updated_at DESC LIMIT 1",
                 args: [uid, tier, Number(fresh.cycle), level],
               })
             ).rows[0];
@@ -341,6 +414,7 @@ export function createApi(db: Client) {
               send({
                 id: existing.id,
                 trace: JSON.parse(String(existing.trace)),
+                times: JSON.parse(String(existing.times)),
                 revision: Number(existing.revision),
                 started: Number(existing.started),
                 serverNow: Date.now(),
@@ -408,6 +482,20 @@ export function createApi(db: Client) {
               });
               return true;
             }
+            // The debit may have committed even if the response was lost.
+            // A retry of that exact revive must not spend a second ticket.
+            if (
+              trace.at(-1) === "revive" &&
+              Number(run.revision) === Number(body.revision) + 1 &&
+              JSON.stringify(trace) === String(run.trace)
+            ) {
+              await tx.commit();
+              send({
+                revision: Number(run.revision),
+                profile: await profile(uid, tier),
+              });
+              return true;
+            }
             if (Number(run.revision) !== body.revision)
               fail(409, "另一台设备已更新进度，请重新载入");
             if (
@@ -415,6 +503,12 @@ export function createApi(db: Client) {
               trace.length < previous.length
             )
               fail(400, "操作轨迹不连续");
+            // A revive must be a single operation after the saved loss.
+            // Reject embedded revivals even if submitted by an older client.
+            const revive = trace.includes("revive", previous.length);
+            if (revive && trace.length !== previous.length + 1)
+              fail(400, "请单独提交复活操作");
+            const savedTimes = JSON.parse(String(run.times)) as number[];
             // Enforce the same immutable deadline on every device and server instance.
             // A late retry of an already completed run remains idempotent above.
             if (roundExpired(Number(run.started_at), receivedAt, tier)) {
@@ -422,17 +516,42 @@ export function createApi(db: Client) {
               send({
                 revision: Number(run.revision),
                 trace: previous,
+                times: savedTimes,
                 expired: true,
                 profile: await profile(uid, tier),
               });
               return true;
             }
             const level = getLevel(Number(run.level), tier);
+            const times = moveTimes(
+              body.times,
+              savedTimes,
+              trace,
+              Number(run.started_at),
+              receivedAt,
+            );
+            const wallet = await walletFor(tx, uid);
             let state;
             try {
-              state = replay(level, trace);
+              state = replay(level, trace, {
+                times,
+                wallet,
+                accepted: previous.length,
+              });
             } catch {
               fail(400, "操作轨迹无效");
+            }
+            if (revive) {
+              // Commit the one-heart recovery and the ticket debit in
+              // the same transaction, including across different tiers.
+              const spent = await tx.execute({
+                sql: "UPDATE wallets SET tickets=tickets-1 WHERE user_id=? AND tickets>0",
+                args: [uid],
+              });
+              if (!spent.rowsAffected) {
+                // A second device may already have spent the shared balance.
+                fail(409, "复活券余额已变化，请重新载入");
+              }
             }
             const now = receivedAt,
               score = state.done ? scoreFor(level, state) : 0,
@@ -445,23 +564,16 @@ export function createApi(db: Client) {
                   })
                 ).rows[0]
               : null;
-            if (already) {
-              await tx.execute({
-                sql: "DELETE FROM runs WHERE id=?",
-                args: [String(run.id)],
-              });
-              await tx.commit();
-              send({
-                revision: Number(run.revision) + 1,
-                profile: await profile(uid, tier),
-              });
-              return true;
-            }
+            // Keep a separate personal record for each replay. Only the
+            // first win (finished=1) contributes to rankings and unlocks.
+            const finished = already ? 2 : Number(state.done);
             await tx.execute({
-              sql: "UPDATE runs SET trace=?,revision=revision+1,finished=?,elapsed=?,score=?,stars=?,updated_at=? WHERE id=?",
+              sql: "UPDATE runs SET trace=?,times=?,best_combo_count=?,revision=revision+1,finished=?,elapsed=?,score=?,stars=?,updated_at=? WHERE id=?",
               args: [
                 JSON.stringify(trace),
-                state.done ? 1 : 0,
+                JSON.stringify(times),
+                state.combo.best,
+                finished,
                 now - Number(run.started_at),
                 score,
                 stars,
@@ -469,7 +581,7 @@ export function createApi(db: Client) {
                 String(run.id),
               ],
             });
-            if (state.done) {
+            if (finished === 1) {
               await tx.execute({
                 sql: `UPDATE ${progress.table} SET unlocked=MAX(unlocked,?) WHERE ${progress.where} AND cycle=?`,
                 args: [level.id + 1, uid, Number(run.cycle)],
@@ -496,6 +608,7 @@ export function createApi(db: Client) {
               }
             }
             await tx.commit();
+            if (revive) console.info("Revive ticket redeemed");
             send({
               revision: Number(run.revision) + 1,
               profile: await profile(uid, tier),

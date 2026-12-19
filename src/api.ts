@@ -1,3 +1,4 @@
+import type { Wallet } from "../shared/rewards";
 import type { Action, Level, Tier } from "../shared/game";
 export type Certificate = {
   id: string;
@@ -7,17 +8,25 @@ export type Certificate = {
 };
 export type Profile = {
   catalogVersion?: number;
+  wallet?: Wallet;
   id: string;
   username: string;
   name: string;
   unlocked: number;
   cycle: number;
   joined: number;
-  completed: { level: number; score: number; stars: number; elapsed: number }[];
+  completed: {
+    level: number;
+    score: number;
+    stars: number;
+    elapsed: number;
+    bestCombo?: number;
+  }[];
   active: {
     id: string;
     level: number;
     trace: Action[];
+    times?: number[];
     revision: number;
     started: number;
   } | null;

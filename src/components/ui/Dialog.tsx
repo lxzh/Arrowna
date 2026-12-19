@@ -16,7 +16,9 @@ export function Dialog({
 }) {
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
-      <DialogPrimitive.Portal>
+      <DialogPrimitive.Portal
+        container={document.fullscreenElement as HTMLElement | null}
+      >
         <DialogPrimitive.Overlay className="dialog-backdrop" />
         <DialogPrimitive.Content className="dialog-content">
           <DialogPrimitive.Title className="dialog-title">

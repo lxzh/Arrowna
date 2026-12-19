@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CATALOG_VERSION } from "../shared/game.ts";
+import { CATALOG_VERSION, canRemove, replay } from "../shared/game.ts";
 import { solveLevel } from "../server/level-analysis.ts";
 // Exercise the actual client synchronization queue against deterministic responses.
 test("client batches rapid moves, retries offline data and detects revision conflicts", async () => {
@@ -392,6 +392,16 @@ test("guest slots preserve moves, unlocks and deadlines on switching and failed 
     await useGame.getState().load(4);
     const deadline = useGame.getState().deadline;
     useGame.getState().act("hint");
+    // Appearance is local to the browser, independent of the active slot.
+    // Saving it must preserve the in-progress round and its timer.
+    const originalTheme = useGame.getState().dark;
+    useGame.getState().toggleTheme();
+    const persisted = JSON.parse(localStorage.getItem("arrowna-v1")!).state;
+    assert.equal(persisted.dark, !originalTheme);
+    assert.deepEqual(persisted.guestTrace, ["hint"]);
+    const hintTimes = useGame.getState().guestTimes;
+    assert.equal(hintTimes?.length, 1);
+    assert.ok(await useGame.getState().checkIn());
     for (const tier of [1, 2, 3] as const) {
       await useGame.getState().switchTier(tier);
       assert.equal(useGame.getState().guestLevel, 1);
@@ -411,7 +421,27 @@ test("guest slots preserve moves, unlocks and deadlines on switching and failed 
     await useGame.getState().switchTier(0);
     assert.equal(useGame.getState().deadline, deadline);
     assert.deepEqual(useGame.getState().trace, ["hint"]);
+    assert.deepEqual(useGame.getState().guestTimes, hintTimes);
+    assert.equal(useGame.getState().dark, !originalTheme);
+    useGame.getState().toggleTheme();
     assert.equal(useGame.getState().guestLevel, 4);
+    // Progress is per tier, but switching slots never grants more rewards.
+    const game = useGame.getState();
+    assert.equal(await game.checkIn(), false);
+    assert.equal(game.guestWallet.tickets, 1);
+    assert.ok(game.act("hint"));
+    assert.ok(game.act("hint"));
+    assert.equal(game.act("hint"), false);
+    const level = getLevel(4);
+    const blocked = level.arrows.find((a) => !canRemove(level, a.id, []))!.id;
+    for (let i = 0; i < 3; i++) game.act(blocked);
+    await Promise.all([game.revive(), game.revive()]);
+    const after = useGame.getState();
+    assert.equal(replay(level, after.trace).lives, 1);
+    assert.equal(after.guestWallet.tickets, 0);
+    assert.equal(after.deadline, deadline);
+    assert.equal(after.guestTimes?.length, after.trace.length);
+    assert.equal(after.act("hint"), false);
     await useGame.getState().switchTier(1);
     assert.deepEqual(useGame.getState().trace, [solveLevel(getLevel(1, 1))[0]]);
   } finally {

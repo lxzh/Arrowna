@@ -1,3 +1,11 @@
+import {
+  HINT_LIMIT,
+  emptyWallet,
+  extendCombo,
+  resetCombo,
+  type Combo,
+  type Wallet,
+} from "./rewards.ts";
 export type Point = [number, number];
 export type Arrow = { id: number; points: Point[]; color: number };
 export type Level = {
@@ -9,10 +17,14 @@ export type Level = {
   difficulty: number;
   arrows: Arrow[];
 };
-export type Action = number | "undo" | "hint";
+export type Action = number | "undo" | "hint" | "revive";
 export type GameState = {
   removed: number[];
+  // Reviving restores a heart without erasing mistakes from scoring.
+  lives: number;
+  combo: Combo;
   mistakes: number;
+  missed: Set<number>;
   hints: number;
   history: number[];
   done: boolean;
@@ -60,6 +72,9 @@ export const COLORS = [
 ];
 export const initialState = (): GameState => ({
   removed: [],
+  lives: 3,
+  combo: resetCombo(),
+  missed: new Set(),
   mistakes: 0,
   hints: 0,
   history: [],
@@ -108,32 +123,62 @@ export function available(level: Level, removed: number[]) {
     .filter((a) => canRemove(level, a.id, removed, cells))
     .map((a) => a.id);
 }
-export function replay(level: Level, trace: Action[]): GameState {
+type ReplayOptions = {
+  times?: number[];
+  wallet?: Wallet;
+  // Previous catalogs allowed unlimited hints. Preserve accepted moves
+  // while enforcing the current limit on every newly appended action.
+  accepted?: number;
+};
+export function replay(
+  level: Level,
+  trace: Action[],
+  options: ReplayOptions = {},
+): GameState {
   const s = initialState();
   const cells = occupancyFor(level);
-  for (const action of trace) {
-    if (s.done || s.mistakes >= 3) throw new Error("本局已经结束");
-    if (action === "hint") {
+  for (const [index, action] of trace.entries()) {
+    if (s.done || (!s.lives && action !== "revive"))
+      throw Error("本局已经结束");
+    if (action === "revive") {
+      // Wallet debits belong to the save transaction, never to replay.
+      if (s.lives) throw Error("爱心用完后才能复活");
+      s.lives = 1;
+    } else if (action === "hint") {
+      if (s.hints >= HINT_LIMIT && index >= (options.accepted ?? 0))
+        throw Error("本局提示已用完");
       s.hints++;
-      continue;
-    }
-    if (action === "undo") {
+    } else if (action === "undo") {
       const id = s.history.pop();
-      if (id === undefined) throw new Error("没有可撤销的操作");
+      if (id === undefined) throw Error("没有可撤销的操作");
       s.removed = s.removed.filter((x) => x !== id);
-      continue;
+      // Replaying an undone arrow must not extend the current streak.
+      s.combo = resetCombo(s.combo.best);
+    } else {
+      if (
+        !Number.isInteger(action) ||
+        !level.arrows.some((a) => a.id === action) ||
+        s.removed.includes(action)
+      )
+        throw Error("无效的箭头");
+      if (canRemove(level, action, s.removed, cells)) {
+        s.removed.push(action);
+        s.history.push(action);
+        s.combo = extendCombo(
+          s.combo,
+          options.times?.[index] ?? 0,
+          options.wallet ?? emptyWallet,
+        );
+      } else {
+        // The same arrow can cost several hearts. Mark its color once,
+        // retaining the mark across revives, undo and saved-game replay.
+        s.missed.add(action);
+        s.mistakes++;
+        s.lives--;
+        if (!s.lives) s.combo = resetCombo(s.combo.best);
+      }
+      s.done = s.removed.length === level.arrows.length;
     }
-    if (
-      !Number.isInteger(action) ||
-      !level.arrows.some((a) => a.id === action) ||
-      s.removed.includes(action)
-    )
-      throw new Error("无效的箭头");
-    if (canRemove(level, action, s.removed, cells)) {
-      s.removed.push(action);
-      s.history.push(action);
-    } else s.mistakes++;
-    s.done = s.removed.length === level.arrows.length;
   }
   return s;
 }

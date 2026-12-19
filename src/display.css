@@ -1,0 +1,384 @@
+/* The focus button changes the layout independently of SVG zoom. */
+.focus-button,
+.theme-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #e5eee1;
+  color: var(--green);
+  border-radius: 20px;
+  min-height: 32px;
+}
+.theme-button {
+  min-width: 32px;
+}
+.focus-button {
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 600;
+  gap: 4px;
+  white-space: nowrap;
+}
+.game-subline > div {
+  align-items: center;
+}
+@media (max-width: 800px), (pointer: coarse) {
+  .game-subline .icon-button {
+    width: 32px;
+    height: 32px;
+    color: #658071;
+  }
+  .game-subline .icon-button svg {
+    width: 17px;
+    height: 17px;
+  }
+}
+/* Do not compress the avatar or break account names across lines when
+   the tablet sidebar and the full set of toolbar actions are visible. */
+.profile-button .avatar {
+  flex-shrink: 0;
+}
+.profile-button > span:not(.avatar) {
+  white-space: nowrap;
+  max-width: min(12vw, 140px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (min-width: 601px) and (max-width: 760px) {
+  .top-actions {
+    gap: 9px;
+  }
+  .breadcrumb {
+    white-space: nowrap;
+    gap: 5px;
+  }
+  .profile-button > span:not(.avatar), .profile-button > svg {
+    display: none;
+  }
+}
+@media (max-width: 600px) {
+  .topbar {
+    padding-inline: 14px;
+  }
+  .top-actions {
+    gap: 7px;
+  }
+  /* Keep the footnote flush with the narrower card padding. */
+  .play-layout .game-card {
+    padding: 18px 12px 0;
+  }
+  .game-footnote {
+    margin-inline: -12px;
+  }
+  .game-subline {
+    margin: 10px 0;
+  }
+  .game-subline > span {
+    font-size: 10px;
+  }
+  .game-status, .game-controls > button {
+    font-size: 11px;
+  }
+  .game-controls {
+    gap: clamp(8px, 4vw, 20px);
+  }
+}
+@media (max-width: 380px) {
+  .topbar > .brand-small {
+    font-size: 23px;
+  }
+  .game-subline > span {
+    max-width: 38%;
+    line-height: 1.5;
+  }
+}
+
+/* Keep the actual game mounted. Hiding the rest of the page also keeps
+   its navigation out of keyboard and assistive-technology focus order. */
+.is-focused :is(.sidebar, .topbar, .page-heading, .right-column, .page-footer,
+  .mobile-nav, .game-footnote, .level-meta, .level-icon, .game-subline > span) {
+  display: none;
+}
+.is-focused .workspace {
+  margin: 0;
+}
+.is-focused main {
+  padding: 0;
+  max-width: none;
+}
+.is-focused .play-layout {
+  display: block;
+}
+.is-focused .play-layout .game-card {
+  /* The height budget includes the two status rows and action buttons.
+     dvh tracks mobile address-bar changes without using fullscreen APIs. */
+  --controls-height: 186px;
+  --space: calc(100dvh - var(--controls-height) - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  align-content: center;
+  row-gap: 9px;
+  max-width: 740px;
+  min-height: 100vh;
+  min-height: 100dvh;
+  margin: auto;
+  padding: calc(6px + env(safe-area-inset-top)) max(6px, env(safe-area-inset-right))
+    calc(6px + env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
+  background: var(--cream);
+  border: none;
+  box-shadow: none;
+}
+.is-focused .game-top {
+  justify-content: flex-start;
+  gap: 12px;
+  padding-left: 5px;
+}
+.is-focused .level-title h2 {
+  font-size: 16px;
+  gap: 5px;
+}
+.is-focused .lives {
+  gap: 2px;
+}
+.is-focused .lives svg {
+  width: 17px;
+}
+.is-focused .game-subline {
+  margin: 0;
+  justify-content: flex-end;
+}
+.is-focused :is(.combo-meter, .board-wrap, .game-status, .game-controls) {
+  grid-column: 1/-1;
+  margin: 0 auto;
+  width: 100%;
+}
+.is-focused :is(.combo-meter, .game-status) {
+  max-width: 700px;
+  padding-inline: 6px;
+  font-size: 12px;
+}
+.is-focused .board-wrap {
+  max-width: min(720px, var(--space));
+}
+.is-focused .board-wrap.portrait {
+  max-width: min(720px, calc(var(--space) * 37 / 54));
+}
+.is-focused .game-board {
+  padding: 0;
+}
+.is-focused .game-controls {
+  padding: 8px 0 0;
+  gap: min(6vw, 32px);
+}
+.is-focused .game-controls > button {
+  font-size: 11px;
+  gap: 4px;
+}
+.is-focused .control-icon {
+  width: 44px;
+  height: 40px;
+}
+/* On short phones spend less height on gutters, keeping the buttons
+   large enough to tap while leaving more space for the portrait grid. */
+@media (max-height: 740px) and (orientation: portrait) {
+  .is-focused .play-layout .game-card {
+    --controls-height: 162px;
+    row-gap: 4px;
+  }
+  .is-focused .game-controls {
+    padding-top: 4px;
+  }
+}
+@media (max-width: 359px) {
+  .is-focused .difficulty {
+    display: none;
+  }
+  .is-focused .game-controls {
+    gap: 14px;
+  }
+}
+
+/* A short landscape viewport can fit the full height of the grid by
+   placing the controls beside it instead of reducing every cell. */
+@media (max-height: 540px) and (orientation: landscape) {
+  .is-focused .play-layout .game-card {
+    max-width: 960px;
+    grid-template-columns: minmax(0, 1fr) minmax(256px, 36%);
+    grid-template-rows: repeat(5, auto);
+    column-gap: 8px;
+    row-gap: 12px;
+  }
+  .is-focused .game-card > :is(.game-top, .game-subline, .combo-meter, .game-status, .game-controls) {
+    grid-column: 2;
+    justify-content: space-between;
+  }
+  .is-focused .game-subline > div {
+    width: 100%;
+    justify-content: space-evenly;
+  }
+  .is-focused .game-card .board-wrap {
+    grid-area: 1 / 1 / -1 / 2;
+    max-width: calc(100dvh - 20px);
+  }
+  .is-focused .game-card .portrait {
+    max-width: calc((100dvh - 20px) * 37 / 54);
+  }
+  .is-focused .game-controls, .is-focused .combo-meter {
+    gap: 5px;
+  }
+  .is-focused .game-controls > button {
+    min-width: 48px;
+  }
+}
+
+/* Apply the same dark surfaces to the board, navigation and body-level
+   dialogs. Arrow colors stay independent of the page's text palette. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --cream: #111b1a;
+  --surface: #192624;
+  --raised: #243632;
+  --board: #0e181a;
+  --grid-dot: #566e70;
+  --line: #334742;
+  --caption: #afc3bb;
+  --green: #8bdcc2;
+  --ink: #e7f2ec;
+  --accent: #265f52;
+  color: var(--ink);
+  background: var(--cream);
+}
+[data-theme="dark"] ::selection {
+  background: var(--accent);
+}
+[data-theme="dark"] :is(.topbar, .sidebar, .game-card, .mobile-nav,
+  .content-card, .progress-card, .ranking-card, .dialog-content, .game-footnote,
+  .little-note, .certificate-panel) {
+  background: var(--surface);
+  border-color: var(--line);
+}
+[data-theme="dark"] :is(.board-wrap, .board-corner, .game-controls,
+  .journey-stats > div + div, .rank-table-row, .profile-stats > div + div,
+  .daily-entry span, .text-link) {
+  border-color: var(--line);
+}
+[data-theme="dark"] :is(.controls-separator, .energy-track, .progress-track, .toggle) {
+  background: #415851;
+}
+[data-theme="dark"] :is(.sidebar-label, .nav-item, .nav-count, .sidebar-help,
+  .sidebar-copyright, .little-note > span, .breadcrumb, .breadcrumb span, .connection,
+  .profile-button > svg, .icon-button, .eyebrow, .page-heading p, .level-meta,
+  .level-meta span, .game-subline, .board-overlay p, .game-status, .status-divider,
+  .game-controls > button, .game-footnote, .journey-count > span, .progress-caption,
+  .journey-stats span, .live-label, .card-description, .rank-number, .rank-row > div > span,
+  .rank-row > b > small, .rank-empty, .rank-empty p, .rank-empty > span, .page-footer,
+  .page-footer button, .section-top p, .chapter-tabs button, .level-legend,
+  .map-footer, .rank-table-row > span:nth-last-child(2) > small, .large-empty,
+  .large-empty p, .ranking-foot, .achievement p, .certificate-locked p, .preview-tag,
+  .dialog-description, .segmented button, .fine-print, .help-step p, .setting-row p,
+  .profile-content > p, .profile-stats span, .win-stats > span, .lose-content > p,
+  .mobile-nav button, .combo-meter, .daily-content small, .daily-content p) {
+  color: var(--caption);
+}
+[data-theme="dark"] :is(.level-icon, .avatar, .difficulty, .control-icon,
+  .round-icon, .rank-avatar, .soft-badge, .button-secondary, .achievement-icon,
+  .certificate-history button, .auth-mark, .large-avatar, .pause-circle,
+  .daily-entry, .theme-button, .focus-button, .help-content > svg, .nav-item.active,
+  .chapter-tabs .selected, .is-me, .tile-done, .achievement.earned, .segmented .selected) {
+  color: var(--green);
+  background: var(--raised);
+  border-color: var(--line);
+}
+[data-theme="dark"] :is(.nav-item:hover, .icon-button:hover:not(:disabled),
+  .chapter-tabs button:hover, .level-tile:not(:disabled):hover, .daily-entry:hover,
+  .game-controls > button:hover:not(:disabled) .control-icon, .button-secondary:hover:not(:disabled)) {
+  background: #304c43;
+}
+[data-theme="dark"] :is(.brand-icon, .tier-picker button[aria-pressed="true"],
+  .button-primary, .tile-current, .toggle.on) {
+  background: var(--accent);
+  border-color: var(--green);
+  color: #fff;
+}
+[data-theme="dark"] :is(.text-link, .mobile-nav button.active, .game-footnote button,
+  .rank-row > b, .rank-table-row strong, .rank-row strong small, .rank-table-row small,
+  .ranking-foot > button, .earned h3, .profile-stats strong, .win-stats strong, .inline-link) {
+  color: var(--green);
+}
+[data-theme="dark"] :is(.game-status b, .large-empty h3, .auth-form label,
+  .tier-picker button, .achievement h3) {
+  color: var(--ink);
+}
+[data-theme="dark"] :is(.tier-picker, .segmented, .rank-table-head,
+  .level-tile:disabled, .achievement, .auth-form input) {
+  color: var(--caption);
+  background: var(--cream);
+  border-color: var(--line);
+}
+[data-theme="dark"] :is(.auth-form input:focus, .level-tile:enabled) {
+  border-color: #4e7265;
+}
+[data-theme="dark"] .level-tile:enabled:not(.tile-current, .tile-done) {
+  background: var(--raised);
+  color: var(--ink);
+}
+[data-theme="dark"] :is(.notice, .tip-card, .tip-icon, .win-medal, .hint-control .control-icon, .diff-2) {
+  background: #393328;
+  border-color: #554833;
+  color: #f5cc80;
+}
+[data-theme="dark"] :is(.tip-card h3, .tip-card p, .combo-meter.running strong) {
+  color: #f5cc80;
+}
+[data-theme="dark"] :is(.form-error, .diff-3) {
+  background: #432c2f;
+  color: #ffafa8;
+}
+[data-theme="dark"] .diff-4 {
+  background: #352e47;
+  color: #d8bfff;
+}
+[data-theme="dark"] .game-status .timer-urgent {
+  color: #ff9992;
+}
+[data-theme="dark"] .lives .empty {
+  color: #59655f;
+}
+[data-theme="dark"] .control-badge {
+  border-color: var(--surface);
+}
+[data-theme="dark"] .dialog-backdrop {
+  background: #030909a6;
+}
+[data-theme="dark"] .board-overlay {
+  background: #0e181ae8;
+}
+/* Only the on-screen certificate follows the theme. The downloadable
+   certificate retains its own print colors. */
+[data-theme="dark"] .certificate-preview {
+  background: #202b27;
+  border-color: #8b815b;
+  outline-color: #544f3e;
+}
+[data-theme="dark"] .certificate-preview :is(h2, strong) {
+  color: #efdaa0;
+}
+[data-theme="dark"] .certificate-preview p {
+  color: var(--caption);
+}
+[data-theme="dark"] :is(.certificate-kicker, .certificate-preview > svg, .certificate-seal) {
+  color: #d4bb77;
+}
+/* Dense boards need darkened pastels only on white paper. Keep mistake
+   reds and the orange hint separate in both palettes. */
+[data-theme="dark"] .portrait .arrow:not(.arrow-hint, .arrow-missed) > g {
+  filter: none;
+}
+[data-theme="dark"] .arrow-hint:not(.arrow-missed) > g {
+  stroke: #ff9f42;
+  filter: drop-shadow(0 0 4px #e6771966);
+}
+[data-theme="dark"] .arrow-hint:not(.arrow-missed) > g > path:last-child {
+  fill: #ff9f42;
+}

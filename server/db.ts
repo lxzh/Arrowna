@@ -22,6 +22,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS completed_once ON runs(user_id,cycle,level) WH
 CREATE INDEX IF NOT EXISTS runs_user ON runs(user_id,cycle,level,updated_at);
 CREATE TABLE IF NOT EXISTS certificates(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,cycle INTEGER NOT NULL,name TEXT NOT NULL,issued_at INTEGER NOT NULL,UNIQUE(user_id,cycle),FOREIGN KEY(user_id) REFERENCES users(id));
 CREATE TABLE IF NOT EXISTS tier_progress(id TEXT NOT NULL,tier INTEGER NOT NULL,unlocked INTEGER NOT NULL DEFAULT 1,cycle INTEGER NOT NULL DEFAULT 1,PRIMARY KEY(id,tier),FOREIGN KEY(id) REFERENCES users(id));
+CREATE TABLE IF NOT EXISTS wallets(user_id TEXT PRIMARY KEY REFERENCES users(id),tickets INTEGER NOT NULL DEFAULT 0 CHECK(tickets>=0),claimed_at INTEGER NOT NULL DEFAULT 0,previous_claim INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS rate_limits(key TEXT PRIMARY KEY,hits INTEGER NOT NULL,expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS catalog_state(id INTEGER PRIMARY KEY CHECK(id=1),version INTEGER NOT NULL);
 `);
@@ -31,6 +32,19 @@ CREATE TABLE IF NOT EXISTS catalog_state(id INTEGER PRIMARY KEY CHECK(id=1),vers
     // The old certificate uniqueness constraint is inline, so copy its rows
     // transactionally before replacing it with a per-tier constraint.
     const columns = (await tx.execute("PRAGMA table_info(runs)")).rows;
+    // Keep all active traces. Empty timing data marks moves made before
+    // combo recording was available, so they do not receive invented times.
+    if (!columns.some((c) => c.name === "times")) {
+      await tx.execute(
+        "ALTER TABLE runs ADD COLUMN times TEXT NOT NULL DEFAULT '[]'",
+      );
+      console.info("Initialized run timing");
+    }
+    if (!columns.some((c) => c.name === "best_combo_count")) {
+      await tx.execute(
+        "ALTER TABLE runs ADD COLUMN best_combo_count INTEGER NOT NULL DEFAULT 0",
+      );
+    }
     if (!columns.some((column) => column.name === "tier")) {
       await tx.execute(
         "ALTER TABLE runs ADD COLUMN tier INTEGER NOT NULL DEFAULT 0",
