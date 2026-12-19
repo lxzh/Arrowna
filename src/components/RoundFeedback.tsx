@@ -1,12 +1,6 @@
 import { Zap } from "lucide-react";
 import type { Level } from "../../shared/game";
-import {
-  BASE_ENERGY,
-  checkedIn,
-  comboDeadline,
-  type Combo,
-  type Wallet,
-} from "../../shared/rewards";
+import { comboDeadline, type Combo, type Wallet } from "../../shared/rewards";
 import { CELL_SIZE } from "../game/arrow-flight";
 
 export const comboLabel = (count: number) => `最高连击 ${count} 次`;
@@ -22,30 +16,20 @@ export function ComboMeter({
   now: number;
   ended: boolean;
 }) {
-  // Keep capacity and personal best in place while idle, so showing
-  // the timer on the second hit never shifts the board under a finger.
-  const capacity = BASE_ENERGY + Number(checkedIn(wallet, now));
-  const left = combo.count >= 2 ? comboDeadline(combo.last, wallet) - now : 0;
-  const active = !ended && left > 0;
-  const seconds = Math.min(capacity, left / 1000);
+  // The first hit is only a candidate. Keep both the countdown and
+  // the streak off the board until the second successful hit qualifies.
+  if (ended || combo.count < 2) return null;
+  const left = comboDeadline(combo.last, wallet) - Math.max(now, combo.last);
+  if (left <= 0) return null;
+  const seconds = Math.ceil(left / 1000);
   return (
     <div
-      className={`combo-meter ${active ? "running" : ""}`}
-      title="3 秒内消除两支箭头开启连击，之后每次消除刷新倒计时"
+      className="combo-meter"
+      aria-label={`连击 ${combo.count} 次，剩余 ${seconds} 秒`}
     >
-      <b>
-        <Zap size={15} fill="currentColor" />
-        {active ? `剩余 ${Math.ceil(seconds)}s` : `体力 ${capacity}`}
-      </b>
-      {active && (
-        <>
-          <span className="energy-track" aria-hidden="true">
-            <i style={{ transform: `scaleX(${seconds / capacity})` }} />
-          </span>
-          <strong>连击 ×{combo.count}</strong>
-        </>
-      )}
-      <span>{comboLabel(combo.best)}</span>
+      <Zap size={14} fill="currentColor" />
+      <strong>连击 ×{combo.count}</strong>
+      <span>{seconds}s</span>
     </div>
   );
 }

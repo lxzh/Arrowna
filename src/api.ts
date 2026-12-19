@@ -1,3 +1,4 @@
+import type { PauseClock } from "../shared/pause";
 import type { Wallet } from "../shared/rewards";
 import type { Action, Level, Tier } from "../shared/game";
 export type Certificate = {
@@ -27,6 +28,7 @@ export type Profile = {
     level: number;
     trace: Action[];
     times?: number[];
+    pause?: PauseClock;
     revision: number;
     started: number;
   } | null;
@@ -53,6 +55,13 @@ export async function request<T>(route: string, body?: unknown): Promise<T> {
     method: body === undefined ? "GET" : "POST",
     headers: body === undefined ? {} : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
+    // A tab can be suspended immediately after visibilitychange. Keep
+    // small pause saves alive long enough for the server to accept them.
+    keepalive:
+      !!body &&
+      typeof body === "object" &&
+      "paused" in body &&
+      body.paused === true,
     signal: AbortSignal.timeout(15000),
   });
   const data = await response.json();

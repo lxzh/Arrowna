@@ -61,7 +61,7 @@ import {
   Ticket,
   Zap,
 } from "lucide-react";
-import { useGame, currentWallet } from "./store";
+import { useGame, currentWallet, currentPause } from "./store";
 import { checkedIn, HINT_LIMIT } from "../shared/rewards";
 import {
   ComboMeter,
@@ -360,19 +360,29 @@ export default function App() {
     }
   }
   const wallet = currentWallet(game);
+  const pause = currentPause(game);
+  // The browser may suspend interval ticks in a hidden tab. Sample a
+  // fresh wall clock before the first frame of a resumed round.
+  useLayoutEffect(() => {
+    setNow(Date.now());
+  }, [game.paused]);
   // Loading a slot can finish between timer ticks. The first frame must
   // not show more time than the round allows, including after a reset.
-  const clock = Math.max(
-    now + game.clockOffset,
-    (game.deadline ?? 0) - roundDuration(game.tier),
-  );
-  const signed = checkedIn(wallet, clock);
+  const clock =
+    pause.at ??
+    Math.max(
+      now + game.clockOffset,
+      (game.deadline ?? 0) - roundDuration(game.tier),
+    );
+  // Daily claims use the real date even when the board is frozen.
+  const signed = checkedIn(wallet, now + game.clockOffset);
   const times = game.run ? game.run.times : game.guestTimes;
   const state = useMemo(() => {
     try {
       return game.level
         ? replay(game.level, game.trace, {
             times,
+            pause,
             wallet,
             accepted: game.trace.length,
           })
@@ -380,7 +390,7 @@ export default function App() {
     } catch {
       return null;
     }
-  }, [game.level, game.trace, times, wallet]);
+  }, [game.level, game.trace, times, wallet, pause]);
   const lives = state?.lives ?? 3;
   const hintsLeft = Math.max(0, HINT_LIMIT - (state?.hints ?? 0));
   const bestLabel = comboLabel(state?.combo.best ?? 0);
@@ -465,7 +475,7 @@ export default function App() {
     window.addEventListener("online", online);
     const visibility = () => {
       useGame.getState().tick();
-      if (document.hidden) useGame.setState({ paused: true });
+      if (document.hidden) void useGame.getState().setPaused(true);
     };
     document.addEventListener("visibilitychange", visibility);
     const screenQuery = window.matchMedia(compactScreen);
@@ -524,10 +534,11 @@ export default function App() {
       if (e.key === "Escape") setFocused(false);
       if (
         e.key.toLowerCase() === "p" &&
+        !e.repeat &&
         page === "play" &&
         !useGame.getState().timedOut
       )
-        useGame.setState((s) => ({ paused: !s.paused }));
+        void useGame.getState().setPaused(!useGame.getState().paused);
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
@@ -783,7 +794,7 @@ export default function App() {
               </h1>
               <p>
                 {page === "play"
-                  ? "各难度独立保存，切换后本局继续计时。"
+                  ? "各难度独立保存，暂停后可随时继续。"
                   : page === "levels"
                     ? "每个难度各有 1000 关，进度独立保存。"
                     : page === "ranking"
@@ -905,14 +916,6 @@ export default function App() {
                     )}
                   </div>
                 </div>
-                {state && (
-                  <ComboMeter
-                    combo={state.combo}
-                    wallet={wallet}
-                    now={clock}
-                    ended={state.done || game.timedOut || !lives}
-                  />
-                )}
                 <div
                   className={`board-wrap ${game.level?.height ? "portrait" : ""} ${game.paused ? "is-paused" : ""}`}
                 >
@@ -1012,11 +1015,15 @@ export default function App() {
                       <span className="pause-circle">
                         <Pause size={28} />
                       </span>
-                      <h3>休息一下，也很好。</h3>
-                      <p>暂停期间仍会计时。</p>
-                      <Button
-                        onClick={() => useGame.setState({ paused: false })}
-                      >
+                      <h3>游戏已暂停</h3>
+                      {game.run?.pendingPause !== undefined && (
+                        <p>
+                          {game.sync === "saving"
+                            ? "正在同步…"
+                            : "暂停尚未同步，请联网重试。"}
+                        </p>
+                      )}
+                      <Button onClick={() => safe(() => game.setPaused(false))}>
                         <Play size={17} />
                         继续游戏
                       </Button>
@@ -1036,11 +1043,20 @@ export default function App() {
                 <div className="game-status">
                   <span>
                     <Target size={15} />
-                    剩余箭头 <b>{String(remaining).padStart(2, "0")}</b>
+                    <span className="remaining-label">剩余箭头</span>{" "}
+                    <b>{String(remaining).padStart(2, "0")}</b>
                     <span className="status-divider">
                       / {game.level?.arrows.length || "—"}
                     </span>
                   </span>
+                  {state && (
+                    <ComboMeter
+                      combo={state.combo}
+                      wallet={wallet}
+                      now={clock}
+                      ended={state.done || game.timedOut || !lives}
+                    />
+                  )}
                   <span
                     className={secondsLeft <= 30 ? "timer-urgent" : ""}
                     role="timer"
@@ -1102,7 +1118,7 @@ export default function App() {
                   </button>
                   <span className="controls-separator" />
                   <button
-                    onClick={() => useGame.setState({ paused: !game.paused })}
+                    onClick={() => safe(() => game.setPaused(!game.paused))}
                     disabled={
                       game.busy || game.timedOut || state?.done || !lives
                     }
@@ -1697,7 +1713,7 @@ export default function App() {
               {
                 n: "03",
                 title: "爱心与提示",
-                desc: "每局有 3 颗心和 3 次提示。点错扣 1 颗心，用完可消耗复活券恢复 1 颗。提示会影响星级和积分。暂停和离线也计时。",
+                desc: "每局有 3 颗心和 3 次提示。点错扣 1 颗心，用完可消耗复活券恢复 1 颗。提示会影响星级和积分。暂停时，关卡和连击倒计时都会停止。",
               },
               {
                 n: "04",

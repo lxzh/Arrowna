@@ -3043,21 +3043,25 @@ h1 {
   }
 }
 
-/* Keep the meter independent of the board's zoom and scroll position.
-   Reserve space for the counters so the track stays still between hits. */
+/* Use the existing status line so opening or ending a streak never
+   moves the arrow under the player's finger. */
+.game-status {
+  align-items: center;
+  min-height: 20px;
+}
 .combo-meter {
   display: flex;
   align-items: center;
-  gap: 12px;
-  color: #607267;
+  gap: 4px;
   font-size: 12px;
+  color: #a8540a;
   font-variant-numeric: tabular-nums;
-  margin: 0 auto 12px;
-  width: 100%;
-  max-width: 550px;
   white-space: nowrap;
 }
-.combo-meter b,
+.combo-meter > span {
+  min-width: 2.2em;
+  text-align: right;
+}
 .daily-entry,
 .daily-entry span,
 .daily-content > div {
@@ -3065,38 +3069,6 @@ h1 {
   align-items: center;
   gap: 5px;
   color: var(--green);
-}
-.combo-meter b {
-  min-width: 68px;
-}
-.combo-meter strong {
-  min-width: 62px;
-}
-.combo-meter > span:last-child {
-  margin-left: auto;
-  min-width: 84px;
-  text-align: right;
-}
-.combo-meter.running strong {
-  color: #ad580d;
-}
-.energy-track {
-  flex: 1;
-  height: 7px;
-  background: #e5ede5;
-  border-radius: 8px;
-  overflow: hidden;
-}
-.energy-track i {
-  display: block;
-  height: 100%;
-  transform-origin: left;
-  background: #efa745;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .energy-track i {
-    transition: transform .2s linear;
-  }
 }
 .daily-entry {
   border-radius: 20px;
@@ -3148,15 +3120,8 @@ h1 {
   margin-top: 10px;
 }
 @media (max-width: 480px) {
-  .combo-meter {
-    gap: 6px;
-    font-size: 11px;
-  }
-  .combo-meter strong {
-    min-width: 50px;
-  }
-  .combo-meter > span:last-child {
-    min-width: 68px;
+  .game-status:has(.combo-meter) .remaining-label {
+    display: none;
   }
   .profile-button > span:not(.avatar) {
     display: none;

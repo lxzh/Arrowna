@@ -228,7 +228,7 @@ test("dependent arrows clear immediately while save and exit animation may still
   assert.ok(replay(level, useGame.getState().trace).done);
 });
 
-test("180-second deadline applies during pause, blocks boundary clicks, and survives guest reload", async () => {
+test("guest pauses freeze the final millisecond across reload and switching tiers", async () => {
   const { useGame } = await import("../src/store.ts");
   const { getLevel } = await import("../server/catalog.ts");
   const original = Date.now,
@@ -257,18 +257,31 @@ test("180-second deadline applies during pause, blocks boundary clicks, and surv
     now += 179999;
     useGame.getState().tick();
     assert.equal(useGame.getState().timedOut, false);
-    useGame.setState({ paused: true });
-    now++;
+    // A break longer than the entire level must not cost the last click.
+    await useGame.getState().setPaused(true);
+    now += 240000;
     useGame.getState().tick();
+    assert.equal(useGame.getState().timedOut, false);
+    assert.equal(useGame.getState().act(solveLevel(level)[0]), false);
+    await useGame.getState().load(1);
+    assert.equal(useGame.getState().paused, true);
+    await useGame.getState().switchTier(1);
+    assert.equal(useGame.getState().paused, false);
+    await useGame.getState().switchTier(0);
+    assert.equal(useGame.getState().paused, true);
+    await useGame.getState().setPaused(false);
+    assert.equal(useGame.getState().deadline, now + 1);
+    now++;
+    await useGame.getState().setPaused(true);
     assert.equal(useGame.getState().timedOut, true);
     assert.equal(useGame.getState().paused, false);
     useGame.getState().act(solveLevel(level)[0]);
     assert.deepEqual(useGame.getState().trace, []);
     await useGame.getState().load(1);
-    assert.equal(useGame.getState().deadline, 1180000);
+    assert.equal(useGame.getState().deadline, now);
     assert.equal(useGame.getState().timedOut, true);
     await useGame.getState().load(1, true);
-    assert.equal(useGame.getState().deadline, 1360000);
+    assert.equal(useGame.getState().deadline, now + 180000);
     assert.equal(useGame.getState().timedOut, false);
     // A delayed tick after a valid final click must not convert a win into a timeout.
     for (const id of solveLevel(level)) useGame.getState().act(id);

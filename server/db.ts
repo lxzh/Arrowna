@@ -40,6 +40,14 @@ CREATE TABLE IF NOT EXISTS catalog_state(id INTEGER PRIMARY KEY CHECK(id=1),vers
       );
       console.info("Initialized run timing");
     }
+    // An uninterrupted round needs no gaps. Keep its start and revision
+    // intact when adding the clock to an existing database.
+    if (!columns.some((c) => c.name === "pause")) {
+      await tx.execute(
+        `ALTER TABLE runs ADD COLUMN pause TEXT NOT NULL DEFAULT '{"at":null,"gaps":{}}'`,
+      );
+      console.info("Initialized round pause clocks");
+    }
     if (!columns.some((c) => c.name === "best_combo_count")) {
       await tx.execute(
         "ALTER TABLE runs ADD COLUMN best_combo_count INTEGER NOT NULL DEFAULT 0",

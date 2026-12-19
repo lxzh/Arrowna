@@ -1,3 +1,9 @@
+import {
+  changePause,
+  pausedDuration,
+  runningClock,
+  type PauseClock,
+} from "../shared/pause";
 import { claimDaily, emptyWallet, type Wallet } from "../shared/rewards";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
@@ -21,6 +27,9 @@ type Run = {
   times?: number[];
   revision: number;
   started?: number;
+  pause?: PauseClock;
+  // Persist an unacknowledged change with the same revision as its moves.
+  pendingPause?: boolean;
 };
 // The active guest slot keeps the original persistence fields so older
 // browsers resume tier zero without a destructive storage migration.
@@ -29,6 +38,7 @@ type GuestSlot = {
   guestTrace: Action[];
   guestTimes?: number[];
   guestStarted: number | null;
+  guestPause?: PauseClock;
   guestCatalogVersion: number;
   guestCleared: number;
 };
@@ -47,6 +57,7 @@ type Store = GuestSlot & {
   sync: SyncStatus;
   busy: boolean;
   paused: boolean;
+  setPaused: (paused: boolean) => Promise<void>;
   deadline: number | null;
   clockOffset: number;
   timedOut: boolean;
@@ -69,6 +80,18 @@ type Store = GuestSlot & {
 // inventory with the guest balance stored on this device.
 export function currentWallet(game: Store) {
   return game.profile?.wallet ?? (game.run ? emptyWallet : game.guestWallet);
+}
+
+// Store one clock per active run, never a global pause shared by tiers.
+export function currentPause(game: Store) {
+  return (game.run ? game.run.pause : game.guestPause) ?? runningClock;
+}
+
+function timerState(started: number, tier: Tier, pause = runningClock) {
+  return {
+    deadline: started + roundDuration(tier) + pausedDuration(pause),
+    paused: pause.at !== null,
+  };
 }
 
 // Keep action indices stable for saved rounds without timing information.
@@ -117,14 +140,68 @@ export const useGame = create<Store>()(
       sync: "guest",
       busy: true,
       paused: false,
+      setPaused: async (paused) => {
+        get().tick();
+        let game = get();
+        if (
+          !game.level ||
+          game.busy ||
+          game.timedOut ||
+          game.sync === "conflict"
+        )
+          return;
+        // A rapid tap on Continue must wait for the preceding pause to
+        // commit. Only a confirmed resume may re-enable cloud moves.
+        if (game.run?.pendingPause !== undefined) {
+          await game.flush();
+          if (
+            get().run?.id !== game.run.id ||
+            get().run?.pendingPause !== undefined
+          )
+            return;
+          game = get();
+        }
+        const { level, run, trace, tier, guestStarted } = game;
+        if (!level || game.busy || game.timedOut || game.paused === paused)
+          return;
+        const state = replay(level, trace, { accepted: trace.length });
+        if (state.done || !state.lives) return;
+        const pause = changePause(
+          currentPause(game),
+          paused,
+          trace.length,
+          Date.now() + game.clockOffset,
+        );
+        if (!run) {
+          if (guestStarted !== null)
+            set({
+              guestPause: pause,
+              ...timerState(guestStarted, tier, pause),
+            });
+          return;
+        }
+        // Hide the board immediately on pause. The server replaces this
+        // provisional time with its own timestamp, even after a retry.
+        set({
+          paused: true,
+          run: {
+            ...run,
+            pause: paused ? pause : run.pause,
+            pendingPause: paused,
+          },
+          sync: game.profile ? "saving" : "offline",
+        });
+        await get().flush();
+      },
       deadline: null,
       clockOffset: 0,
       timedOut: false,
       completedAt: null,
       tick: () => {
-        const { deadline, clockOffset, level, trace, timedOut } = get();
+        const { deadline, clockOffset, level, trace, timedOut, paused } = get();
         if (
           !level ||
+          paused ||
           deadline === null ||
           timedOut ||
           Date.now() + clockOffset < deadline
@@ -153,23 +230,30 @@ export const useGame = create<Store>()(
               level,
               trace: local.trace,
               sync: "offline",
-              deadline: local.started
-                ? local.started + roundDuration(get().tier)
-                : Date.now(),
+              ...timerState(local.started ?? 0, get().tier, local.pause),
               error: "登录已过期，请重新登录以同步本机进度",
             });
             return;
           }
-          if (profile && local?.owner === profile.id && local.trace.length) {
+          if (profile && local?.owner === profile.id) {
             const server = profile.active;
             if (server?.id === local.id && server.revision === local.revision) {
-              set({ trace: local.trace, sync: "offline" });
-              await get().flush();
+              // A read-only reload of a paused game must not advance its
+              // revision and invalidate another device's resume request.
+              if (
+                local.pendingPause !== undefined ||
+                local.trace.length !== server.trace.length
+              ) {
+                set({ trace: local.trace, sync: "offline" });
+                await get().flush();
+              } else set({ sync: "saved" });
             } else if (
               server?.id === local.id &&
               JSON.stringify(server.trace) === JSON.stringify(local.trace)
             ) {
-              set({ run: { ...local, revision: server.revision } });
+              // A matching trace can have newer pause metadata on a
+              // second device. Load it without sending stale intent.
+              set({ run: null, sync: "saved" });
             } else set({ run: null, error: "已载入云端最新进度。" });
           }
           const fresh = get().profile;
@@ -238,7 +322,7 @@ export const useGame = create<Store>()(
             (get().sync === "offline" || get().sync === "conflict")
           )
             throw Error("请先同步当前进度，再切换关卡");
-          set({ error: "", paused: false });
+          set({ error: "" });
           // Stage the target slot without touching the live board. If either
           // request fails, the previous tier, trace and deadline stay together.
           const current = get();
@@ -252,6 +336,7 @@ export const useGame = create<Store>()(
           } = current;
           const active: GuestSlot = {
             guestTimes: current.guestTimes,
+            guestPause: current.guestPause,
             guestLevel,
             guestTrace,
             guestStarted,
@@ -294,6 +379,7 @@ export const useGame = create<Store>()(
               times?: number[];
               revision: number;
               started: number;
+              pause?: PauseClock;
               serverNow: number;
             }>(tierRoute("run", tier), {
               level: id,
@@ -311,24 +397,21 @@ export const useGame = create<Store>()(
                 catalogVersion: CATALOG_VERSION,
               },
               sync: "saved",
-              deadline: r.started + roundDuration(tier),
+              ...timerState(r.started, tier, r.pause),
               clockOffset: r.serverNow - Date.now(),
               timedOut: false,
               completedAt: null,
             });
           } else {
-            const trace =
+            const resume =
               !reset &&
               id === slot.guestLevel &&
-              compatibleCatalog(slot.guestCatalogVersion, tier)
-                ? slot.guestTrace
-                : [];
-            const started =
-              !reset &&
-              id === slot.guestLevel &&
-              compatibleCatalog(slot.guestCatalogVersion, tier)
-                ? (slot.guestStarted ?? Date.now())
-                : Date.now();
+              compatibleCatalog(slot.guestCatalogVersion, tier);
+            const trace = resume ? slot.guestTrace : [];
+            const started = resume
+              ? (slot.guestStarted ?? Date.now())
+              : Date.now();
+            const guestPause = resume ? slot.guestPause : runningClock;
             set({
               ...selection,
               level,
@@ -336,7 +419,8 @@ export const useGame = create<Store>()(
               run: null,
               guestStarted: started,
               guestCatalogVersion: CATALOG_VERSION,
-              deadline: started + roundDuration(tier),
+              guestPause,
+              ...timerState(started, tier, guestPause),
               clockOffset: 0,
               timedOut: false,
               completedAt: null,
@@ -466,6 +550,7 @@ export const useGame = create<Store>()(
           state = replay(level, next, {
             times,
             wallet: currentWallet(get()),
+            pause: currentPause(get()),
             accepted: trace.length,
           });
         } catch {
@@ -507,11 +592,14 @@ export const useGame = create<Store>()(
                 profile: Profile;
                 expired?: boolean;
                 trace?: Action[];
+                pause?: PauseClock;
+                serverNow?: number;
                 times?: number[];
               }>(tierRoute("save", get().tier), {
                 id: run.id,
                 trace: run.trace,
                 times: run.times,
+                paused: run.pendingPause,
                 revision: run.revision,
                 // The server still rejects stale clients. Upgrade only a known
                 // compatible local trace before submitting it to this catalog.
@@ -531,6 +619,8 @@ export const useGame = create<Store>()(
                     ...current,
                     trace,
                     times: result.times,
+                    pause: result.pause,
+                    pendingPause: undefined,
                     revision: result.revision,
                   },
                   trace,
@@ -543,9 +633,31 @@ export const useGame = create<Store>()(
                 });
                 return;
               }
-              const changed = current.trace.length !== run.trace.length;
+              // A move save that was already in flight cannot clear a
+              // pause requested while waiting for its response.
+              const pending = current.pendingPause !== run.pendingPause;
+              const changed =
+                pending || current.trace.length !== run.trace.length;
+              const updated = { ...current, revision: result.revision };
+              const timing: Partial<Store> = {};
+              if (
+                !pending &&
+                run.pendingPause !== undefined &&
+                result.pause &&
+                run.started !== undefined
+              ) {
+                updated.pause = result.pause;
+                updated.pendingPause = undefined;
+                Object.assign(
+                  timing,
+                  timerState(run.started, get().tier, result.pause),
+                );
+                if (result.serverNow !== undefined)
+                  timing.clockOffset = result.serverNow - Date.now();
+              }
               set({
-                run: { ...current, revision: result.revision },
+                ...timing,
+                run: updated,
                 profile: result.profile,
                 sync: changed ? "saving" : "saved",
                 error: "",
@@ -601,6 +713,7 @@ export const useGame = create<Store>()(
         guestLevel: s.guestLevel,
         guestTrace: s.guestTrace,
         guestTimes: s.guestTimes,
+        guestPause: s.guestPause,
         guestWallet: s.guestWallet,
         guestStarted: s.guestStarted,
         guestCatalogVersion: s.guestCatalogVersion,

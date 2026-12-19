@@ -436,6 +436,65 @@ test("accounts, authoritative progress, cross-device resume, ranking, certificat
       revision: 1,
     });
     assert.equal(timed.data.profile.completed[0].bestCombo, solution.length);
+    // Drive the server clock past the unpaused deadline. The second
+    // device must see the same pause and cannot append moves until resume.
+    const realNow = Date.now;
+    let now = realNow();
+    Date.now = () => now;
+    try {
+      const round = (await alice.call("run", { level: 2 })).data;
+      const order = solveLevel(getLevel(2));
+      now += 1000;
+      const stop = {
+        id: round.id,
+        revision: 0,
+        trace: order.slice(0, 2),
+        times: [now - 500, now],
+        paused: true,
+      };
+      const freeze = await alice.call("save", stop);
+      assert.equal(freeze.data.pause.at, now);
+      now += 300000;
+      assert.equal(
+        (await device.call("run", { level: 2 })).data.pause.at,
+        freeze.data.pause.at,
+      );
+      assert.equal((await alice.call("save", stop)).data.revision, 1);
+      const resume = { ...stop, revision: 1, paused: false };
+      assert.equal(
+        (await device.call("save", { ...resume, trace: order })).status,
+        409,
+      );
+      const continued = await device.call("save", resume);
+      assert.deepEqual(continued.data.pause, { at: null, gaps: { 2: 300000 } });
+      now += 2000;
+      assert.equal((await device.call("save", resume)).data.revision, 2);
+      // Only active time counts. Client-supplied pause durations are ignored.
+      const result = await device.call("save", {
+        id: round.id,
+        revision: 2,
+        trace: order,
+        times: [...stop.times, ...order.slice(2).map(() => now)],
+        pause: { at: now, gaps: { 2: 999999 } },
+      });
+      const record = result.data.profile.completed.find(
+        (r: { level: number }) => r.level === 2,
+      );
+      assert.equal(record.elapsed, 3000);
+      assert.equal(record.bestCombo, order.length);
+      const expired = (await alice.call("run", { level: 3 })).data;
+      now += 180000;
+      const denied = await alice.call("save", {
+        id: expired.id,
+        trace: [],
+        revision: 0,
+        paused: true,
+      });
+      assert.equal(denied.data.expired, true);
+      assert.equal(denied.data.pause.at, null);
+    } finally {
+      Date.now = realNow;
+    }
     await alice.call("logout", {});
     assert.equal((await alice.call("me")).data, null);
     // A second connection sees committed durable records, independent of API memory.

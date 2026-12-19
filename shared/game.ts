@@ -1,3 +1,4 @@
+import type { PauseClock } from "./pause.ts";
 import {
   HINT_LIMIT,
   emptyWallet,
@@ -42,8 +43,8 @@ export function compatibleCatalog(version: unknown, tier: Tier) {
 }
 export const TOTAL_LEVELS = 1000;
 export const ROUND_DURATION_MS = 3 * 60 * 1000;
-// Both the client countdown and the server settlement use the original
-// start time. Switching slots must never grant extra seconds.
+// Only recorded pauses extend the original deadline. Changing difficulty
+// or reloading a running round never grants additional play time.
 export function roundDuration(tier: Tier) {
   return [ROUND_DURATION_MS, 270000, 330000, 420000][tier];
 }
@@ -125,6 +126,7 @@ export function available(level: Level, removed: number[]) {
 }
 type ReplayOptions = {
   times?: number[];
+  pause?: PauseClock;
   wallet?: Wallet;
   // Previous catalogs allowed unlimited hints. Preserve accepted moves
   // while enforcing the current limit on every newly appended action.
@@ -179,6 +181,10 @@ export function replay(
       }
       s.done = s.removed.length === level.arrows.length;
     }
+    // Move only the live streak's reference time forward. This also
+    // freezes the first-pair window without rewriting accepted timestamps.
+    const gap = options.pause?.gaps[index + 1];
+    if (gap && s.combo.last) s.combo.last += gap;
   }
   return s;
 }

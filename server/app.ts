@@ -9,6 +9,11 @@ import { promisify } from "node:util";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Client, Transaction } from "@libsql/client";
 import { dayStart, emptyWallet, type Wallet } from "../shared/rewards.ts";
+import {
+  changePause,
+  pausedDuration,
+  type PauseClock,
+} from "../shared/pause.ts";
 import { initialize } from "./db.ts";
 import { getLevel } from "./catalog.ts";
 import {
@@ -161,7 +166,7 @@ export function createApi(db: Client) {
     ).rows;
     const active = (
       await db.execute({
-        sql: "SELECT id,level,trace,times,revision,started_at AS started FROM runs WHERE user_id=? AND tier=? AND cycle=? AND finished=0 ORDER BY updated_at DESC LIMIT 1",
+        sql: "SELECT id,level,trace,times,pause,revision,started_at AS started FROM runs WHERE user_id=? AND tier=? AND cycle=? AND finished=0 ORDER BY updated_at DESC LIMIT 1",
         args: [id, tier, Number(user.cycle)],
       })
     ).rows[0];
@@ -182,6 +187,7 @@ export function createApi(db: Client) {
             ...active,
             trace: JSON.parse(String(active.trace)),
             times: JSON.parse(String(active.times)),
+            pause: JSON.parse(String(active.pause)),
           }
         : null,
       certificates,
@@ -405,7 +411,7 @@ export function createApi(db: Client) {
             if (level > Number(fresh.unlocked)) fail(403, "关卡尚未解锁");
             const existing = (
               await tx.execute({
-                sql: "SELECT id,trace,times,revision,started_at AS started FROM runs WHERE user_id=? AND tier=? AND cycle=? AND level=? AND finished=0 ORDER BY updated_at DESC LIMIT 1",
+                sql: "SELECT id,trace,times,pause,revision,started_at AS started FROM runs WHERE user_id=? AND tier=? AND cycle=? AND level=? AND finished=0 ORDER BY updated_at DESC LIMIT 1",
                 args: [uid, tier, Number(fresh.cycle), level],
               })
             ).rows[0];
@@ -415,6 +421,7 @@ export function createApi(db: Client) {
                 id: existing.id,
                 trace: JSON.parse(String(existing.trace)),
                 times: JSON.parse(String(existing.times)),
+                pause: JSON.parse(String(existing.pause)),
                 revision: Number(existing.revision),
                 started: Number(existing.started),
                 serverNow: Date.now(),
@@ -455,6 +462,7 @@ export function createApi(db: Client) {
             typeof body.id !== "string" ||
             !Array.isArray(trace) ||
             trace.length > 10000 ||
+            (body.paused !== undefined && typeof body.paused !== "boolean") ||
             !Number.isInteger(body.revision)
           )
             fail(400, "进度格式错误");
@@ -482,16 +490,23 @@ export function createApi(db: Client) {
               });
               return true;
             }
-            // The debit may have committed even if the response was lost.
-            // A retry of that exact revive must not spend a second ticket.
+            const clock = JSON.parse(String(run.pause)) as PauseClock;
+            const isPaused = clock.at !== null;
+            // Backgrounding can lose a response after commit. An exact
+            // retry must neither double-charge a ticket nor restart a pause.
+            const retryable =
+              body.paused === isPaused ||
+              (body.paused === undefined && trace.at(-1) === "revive");
             if (
-              trace.at(-1) === "revive" &&
+              retryable &&
               Number(run.revision) === Number(body.revision) + 1 &&
               JSON.stringify(trace) === String(run.trace)
             ) {
               await tx.commit();
               send({
                 revision: Number(run.revision),
+                pause: clock,
+                serverNow: Date.now(),
                 profile: await profile(uid, tier),
               });
               return true;
@@ -503,25 +518,40 @@ export function createApi(db: Client) {
               trace.length < previous.length
             )
               fail(400, "操作轨迹不连续");
+            // A pause can include moves already queued on the device. Resume
+            // can only reopen that exact saved board, never play while frozen.
+            if (
+              (isPaused || body.paused === false) &&
+              trace.length !== previous.length
+            )
+              fail(409, "本局已暂停，请载入最新进度后继续");
             // A revive must be a single operation after the saved loss.
             // Reject embedded revivals even if submitted by an older client.
             const revive = trace.includes("revive", previous.length);
             if (revive && trace.length !== previous.length + 1)
               fail(400, "请单独提交复活操作");
             const savedTimes = JSON.parse(String(run.times)) as number[];
-            // Enforce the same immutable deadline on every device and server instance.
-            // A late retry of an already completed run remains idempotent above.
-            if (roundExpired(Number(run.started_at), receivedAt, tier)) {
+            // Keep the original start immutable. Only server-measured breaks
+            // affect the deadline, elapsed time and leaderboard settlement.
+            const adjustedStart =
+              Number(run.started_at) + pausedDuration(clock);
+            const playedUntil = clock.at ?? receivedAt;
+            if (roundExpired(adjustedStart, playedUntil, tier)) {
               await tx.commit();
               send({
                 revision: Number(run.revision),
                 trace: previous,
                 times: savedTimes,
+                pause: clock,
                 expired: true,
                 profile: await profile(uid, tier),
               });
               return true;
             }
+            const pause =
+              typeof body.paused === "boolean"
+                ? changePause(clock, body.paused, trace.length, receivedAt)
+                : clock;
             const level = getLevel(Number(run.level), tier);
             const times = moveTimes(
               body.times,
@@ -535,12 +565,15 @@ export function createApi(db: Client) {
             try {
               state = replay(level, trace, {
                 times,
+                pause,
                 wallet,
                 accepted: previous.length,
               });
             } catch {
               fail(400, "操作轨迹无效");
             }
+            if (pause.at !== null && (state.done || !state.lives || revive))
+              fail(400, "本局当前无法暂停");
             if (revive) {
               // Commit the one-heart recovery and the ticket debit in
               // the same transaction, including across different tiers.
@@ -568,13 +601,14 @@ export function createApi(db: Client) {
             // first win (finished=1) contributes to rankings and unlocks.
             const finished = already ? 2 : Number(state.done);
             await tx.execute({
-              sql: "UPDATE runs SET trace=?,times=?,best_combo_count=?,revision=revision+1,finished=?,elapsed=?,score=?,stars=?,updated_at=? WHERE id=?",
+              sql: "UPDATE runs SET trace=?,times=?,pause=?,best_combo_count=?,revision=revision+1,finished=?,elapsed=?,score=?,stars=?,updated_at=? WHERE id=?",
               args: [
                 JSON.stringify(trace),
                 JSON.stringify(times),
+                JSON.stringify(pause),
                 state.combo.best,
                 finished,
-                now - Number(run.started_at),
+                playedUntil - adjustedStart,
                 score,
                 stars,
                 now,
@@ -609,8 +643,15 @@ export function createApi(db: Client) {
             }
             await tx.commit();
             if (revive) console.info("Revive ticket redeemed");
+            if (pause !== clock)
+              console.debug("Round pause changed", {
+                tier,
+                paused: pause.at !== null,
+              });
             send({
               revision: Number(run.revision) + 1,
+              pause,
+              serverNow: Date.now(),
               profile: await profile(uid, tier),
             });
             return true;

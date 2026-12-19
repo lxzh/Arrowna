@@ -1,5 +1,5 @@
 // The daily rollover follows Beijing time, independent of the device or
-// deployment timezone. A round can cross at most one midnight.
+// deployment timezone. Daily rewards follow wall time even during pauses.
 const DAY_MS = 86400000;
 const OFFSET = 8 * 3600000;
 export const HINT_LIMIT = 3;

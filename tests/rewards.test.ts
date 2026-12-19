@@ -1,3 +1,4 @@
+import { changePause, pausedDuration, runningClock } from "../shared/pause.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { replay, canRemove, type Action } from "../shared/game.ts";
@@ -83,4 +84,23 @@ test("reviving restores one heart without clearing penalties or hint usage", () 
   const old: Action[] = ["hint", "hint", "hint", "hint"];
   assert.equal(replay(level, [...old, a], { accepted: 4 }).hints, 4);
   assert.throws(() => replay(level, [...old, "hint"], { accepted: 4 }));
+});
+
+test("pause gaps freeze both the first pair and an active chain", () => {
+  const times = [0, 62000, 155000, 165000].map((ms) => midnight + ms);
+  let pause = runningClock;
+  // Multiple breaks between two arrows are combined at one trace index.
+  for (const [index, start, end] of [
+    [1, 500, 30500],
+    [1, 31000, 61000],
+    [2, 63000, 147000],
+  ]) {
+    pause = changePause(pause, true, index, midnight + start);
+    pause = changePause(pause, false, index, midnight + end);
+  }
+  assert.equal(pausedDuration(pause), 144000);
+  assert.equal(replay(level, [a, b, c], { times, pause }).combo.count, 3);
+  // The first hit after the full post-resume window starts over.
+  const final = replay(level, [a, b, c, d], { times, pause }).combo;
+  assert.deepEqual([final.count, final.best], [0, 3]);
 });
