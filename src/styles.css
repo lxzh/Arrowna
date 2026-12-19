@@ -363,42 +363,31 @@ h1 {
   min-width: 0;
   position: relative;
 }
-.game-top {
+/* Align the level, tools and counters with the edges of the board. */
+.game-header,
+.game-status {
+  max-width: 550px;
+  margin-inline: auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
 }
+.game-header {
+  margin-block: 16px 12px;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.game-top,
 .level-title {
   display: flex;
-  gap: 12px;
   align-items: center;
+  gap: 12px;
 }
-.level-icon {
-  display: grid;
-  place-items: center;
-  width: 43px;
-  height: 43px;
-  background: #eef2e6;
-  border: 1px solid #e3e8d9;
-  border-radius: 11px;
-  color: #789265;
-}
-.level-meta {
-  font-size: 9px;
-  color: #99a08f;
-  margin-bottom: 5px;
-}
-.level-meta span {
-  margin-left: 6px;
-  color: #b2b8a9;
-}
-.level-title h2 {
+.level-title {
   font-size: 19px;
   letter-spacing: 0.3px;
-  display: flex;
-  gap: 12px;
-  align-items: center;
   font-weight: 600;
+  white-space: nowrap;
 }
 .difficulty {
   font-size: 9px;
@@ -444,31 +433,14 @@ h1 {
 }
 .game-subline {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  margin: 20px 0 12px;
-  color: #969e8f;
-  font-size: 10px;
-}
-.game-subline > span {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.tiny-dot {
-  width: 4px;
-  height: 4px;
-  background: #b7c0a9;
-  border-radius: 50%;
-}
-.game-subline > div {
-  display: flex;
   gap: 3px;
+  margin-left: auto;
 }
 .game-subline .icon-button {
-  width: 25px;
-  height: 25px;
-  color: #a1a997;
+  width: 32px;
+  height: 32px;
+  color: #658071;
 }
 .board-wrap {
   width: 100%;
@@ -586,11 +558,12 @@ h1 {
   margin-top: 10px;
 }
 .game-status {
-  display: flex;
-  justify-content: space-between;
-  color: #9ba491;
-  font-size: 10px;
-  margin: 16px 0 20px;
+  color: #61755f;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  margin-block: 12px;
+  /* A streak must never move the board under the player's finger. */
+  min-height: 20px;
 }
 .game-status > span {
   display: flex;
@@ -598,20 +571,12 @@ h1 {
   gap: 6px;
 }
 .game-status b {
-  font-weight: 500;
-  font-family: "Space Grotesk", sans-serif;
-  font-size: 13px;
-  color: #6b7b61;
-  margin-left: 2px;
+  font-weight: 600;
 }
 .status-divider {
-  font-size: 10px;
-  color: #b3b8a8;
+  font-size: 12px;
+  color: #798775;
   margin-left: -2px;
-}
-.game-status > span:last-child {
-  font-family: "DM Sans", sans-serif;
-  font-size: 11px;
 }
 .game-controls {
   display: flex;
@@ -623,13 +588,10 @@ h1 {
 }
 .game-controls > button {
   position: relative;
-  display: flex;
-  align-items: center;
-  flex-direction: column;
-  gap: 8px;
-  font-size: 9px;
-  color: #88937d;
-  min-width: 52px;
+  display: grid;
+  place-items: center;
+  min-width: 48px;
+  min-height: 44px;
   padding: 0;
 }
 .control-icon {
@@ -637,10 +599,10 @@ h1 {
   place-items: center;
   border: 1px solid #e6e9dc;
   background: #f6f8f0;
-  width: 40px;
-  height: 38px;
-  border-radius: 9px;
-  color: #849773;
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  color: #617c53;
   transition: transform 0.15s;
 }
 .game-controls > button:hover:not(:disabled) .control-icon {
@@ -672,7 +634,6 @@ h1 {
   height: 33px;
   width: 1px;
   background: #e7eade;
-  margin: 0 0 13px -7px;
 }
 .game-footnote {
   border-top: 1px solid var(--line);
@@ -834,11 +795,6 @@ h1 {
 }
 .ranking-card {
   padding-top: 21px;
-}
-.card-description {
-  font-size: 9px;
-  color: #a3ab99;
-  margin-top: 10px;
 }
 .rank-list {
   margin: 19px 0 15px;
@@ -1898,18 +1854,15 @@ h1 {
   width: min(65vh, 80vw);
   margin: 12px auto;
 }
-.game-card:fullscreen .game-top,
-.game-card:fullscreen .game-subline {
-  max-width: 700px;
-  width: 100%;
-  margin-left: auto;
-  margin-right: auto;
+.game-card:fullscreen .game-header {
+  width: min(65vh, 80vw);
+  margin-top: 0;
 }
 .game-card:fullscreen .game-controls {
   padding: 14px 0;
 }
-.game-card:fullscreen .game-subline {
-  margin-top: 10px;
+.game-card:fullscreen > .tier-picker {
+  display: none;
 }
 @keyframes spin {
   to {
@@ -1958,9 +1911,6 @@ h1 {
     gap: 40px;
     padding: 20px 0;
   }
-  .game-subline {
-    margin: 22px 0 16px;
-  }
 }
 @media (max-width: 1190px) {
   .sidebar {
@@ -2007,9 +1957,6 @@ h1 {
   .top-actions {
     gap: 13px;
   }
-  .game-subline > span {
-    font-size: 9px;
-  }
   .rank-row {
     gap: 7px;
   }
@@ -2020,11 +1967,8 @@ h1 {
     font-size: 12px;
     padding: 0 12px;
   }
-  .level-title h2 {
-    font-size: 17px;
-  }
   .level-title {
-    gap: 9px;
+    font-size: 17px;
   }
   .lives svg {
     width: 20px;
@@ -2088,11 +2032,7 @@ h1 {
     flex-wrap: wrap;
     padding: 10px 6px;
   }
-  .level-icon {
-    width: 34px;
-    height: 36px;
-  }
-  .level-title h2 {
+  .level-title {
     font-size: 16px;
     gap: 7px;
   }
@@ -2106,25 +2046,8 @@ h1 {
   .lives svg {
     width: 17px;
   }
-  .game-subline {
-    margin-top: 16px;
-  }
-  .game-subline > span {
-    font-size: 8px;
-  }
   .game-controls {
     gap: 16px;
-  }
-  .game-controls > button {
-    min-width: 43px;
-    font-size: 8px;
-  }
-  .control-icon {
-    width: 35px;
-    height: 34px;
-  }
-  .controls-separator {
-    margin-left: -5px;
   }
   .card-heading h3 {
     font-size: 12px;
@@ -2267,13 +2190,9 @@ h1 {
   .game-footnote button {
     font-size: 9px;
   }
-  .level-title h2 {
+  .level-title {
     font-size: 20px;
     gap: 12px;
-  }
-  .level-icon {
-    width: 42px;
-    height: 42px;
   }
   .difficulty {
     font-size: 9px;
@@ -2284,18 +2203,8 @@ h1 {
   .lives {
     gap: 5px;
   }
-  .game-subline > span {
-    font-size: 10px;
-  }
   .game-controls {
     gap: 35px;
-  }
-  .game-controls > button {
-    font-size: 9px;
-  }
-  .control-icon {
-    width: 40px;
-    height: 38px;
   }
   .game-board {
     padding: 20px;
@@ -2343,9 +2252,6 @@ h1 {
     font-size: 10px;
   }
   .rank-empty > span {
-    font-size: 8px;
-  }
-  .card-description {
     font-size: 8px;
   }
   .rank-row strong {
@@ -2493,26 +2399,15 @@ h1 {
     padding: 21px 18px 0;
     border-radius: 12px;
   }
+  .game-header {
+    margin-block: 12px 10px;
+  }
   .game-top {
     gap: 10px;
   }
   .level-title {
-    gap: 10px;
-  }
-  .level-title h2 {
     font-size: 18px;
     gap: 9px;
-  }
-  .level-meta {
-    font-size: 8px;
-  }
-  .level-icon {
-    width: 37px;
-    height: 39px;
-    border-radius: 9px;
-  }
-  .level-icon svg {
-    width: 18px;
   }
   .lives {
     gap: 3px;
@@ -2523,19 +2418,6 @@ h1 {
   .difficulty {
     font-size: 8px;
     padding: 4px 6px;
-  }
-  .game-subline {
-    margin: 17px 0 11px;
-  }
-  .game-subline > span {
-    font-size: 8px;
-  }
-  .game-subline .icon-button {
-    width: 23px;
-    height: 23px;
-  }
-  .game-subline .icon-button svg {
-    width: 15px;
   }
   .game-board {
     padding: 10px;
@@ -2563,24 +2445,9 @@ h1 {
     right: 9px;
     bottom: 9px;
   }
-  .game-status {
-    font-size: 9px;
-    margin: 13px 0 17px;
-  }
   .game-controls {
     gap: 22px;
     padding: 15px 0 18px;
-  }
-  .control-icon {
-    width: 39px;
-    height: 37px;
-  }
-  .game-controls > button {
-    font-size: 9px;
-  }
-  .controls-separator {
-    margin-left: -1px;
-    margin-right: -1px;
   }
   .game-footnote {
     margin-left: -18px;
@@ -2625,9 +2492,6 @@ h1 {
   .journey-count small {
     font-size: 8px;
   }
-  .progress-caption > span:last-child {
-    display: none;
-  }
   .journey-stats strong {
     font-size: 17px;
   }
@@ -2662,11 +2526,6 @@ h1 {
   }
   .rank-empty svg {
     width: 25px;
-  }
-  .card-description {
-    font-size: 7px;
-    line-height: 1.8;
-    margin-top: 9px;
   }
   .rank-row .rank-avatar {
     display: none;
@@ -2987,6 +2846,10 @@ h1 {
   background: var(--green);
   color: white;
 }
+.game-card > .tier-picker {
+  max-width: 380px;
+  margin-inline: auto;
+}
 .lose-content .tier-picker {
   margin: 14px auto 0;
   max-width: 300px;
@@ -3043,12 +2906,6 @@ h1 {
   }
 }
 
-/* Use the existing status line so opening or ending a streak never
-   moves the arrow under the player's finger. */
-.game-status {
-  align-items: center;
-  min-height: 20px;
-}
 .combo-meter {
   display: flex;
   align-items: center;
@@ -3120,9 +2977,6 @@ h1 {
   margin-top: 10px;
 }
 @media (max-width: 480px) {
-  .game-status:has(.combo-meter) .remaining-label {
-    display: none;
-  }
   .profile-button > span:not(.avatar) {
     display: none;
   }

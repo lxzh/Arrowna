@@ -16,7 +16,7 @@ import {
   ChevronLeft,
   Play,
   Pause,
-  RotateCcw,
+  RotateCw,
   Undo2,
   Lightbulb,
   Heart,
@@ -115,8 +115,8 @@ const modalCopy = {
   settings: ["调整你的快乐节奏", "找到最适合你的游戏方式。"],
   profile: ["我的解谜档案", "在这里，看看一路走来的小小突破。"],
   reset: [
-    "再换一个角度试试？",
-    "本关的箭头与生命将重置，已完成的关卡记录会保留。",
+    "重新开始本关？",
+    "本局进度将重置，已通关记录保留。",
   ],
   journey: [
     "新的旅程，新的方向。",
@@ -148,6 +148,10 @@ function Logo({ small = false }: { small?: boolean }) {
     </a>
   );
 }
+// Icon-only actions share one name for hover text and screen readers.
+function iconLabel(label: string) {
+  return { title: label, "aria-label": label };
+}
 function IconButton({
   label,
   children,
@@ -162,8 +166,7 @@ function IconButton({
   return (
     <button
       className="icon-button"
-      title={label}
-      aria-label={label}
+      {...iconLabel(label)}
       onClick={onClick}
       disabled={disabled}
     >
@@ -318,8 +321,7 @@ export default function App() {
       type="button"
       className="icon-button theme-button"
       onClick={game.toggleTheme}
-      title={themeLabel}
-      aria-label={themeLabel}
+      {...iconLabel(themeLabel)}
     >
       {game.dark ? <Sun size={19} /> : <Moon size={18} />}
     </button>
@@ -778,32 +780,30 @@ export default function App() {
           </div>
         </header>
         <main>
-          <div className="page-heading">
-            <div>
-              <div className="eyebrow">
-                <span /> A LITTLE FOCUS, A LITTLE JOY
-              </div>
-              <h1>
-                {page === "play"
-                  ? "给思绪，一点留白。"
-                  : page === "levels"
+          {page !== "play" && (
+            <div className="page-heading">
+              <div>
+                <div className="eyebrow">
+                  <span /> A LITTLE FOCUS, A LITTLE JOY
+                </div>
+                <h1>
+                  {page === "levels"
                     ? "每一步，都有新方向。"
                     : page === "ranking"
                       ? "与同好，一起向前。"
                       : "把坚持，变成闪光。"}
-              </h1>
-              <p>
-                {page === "play"
-                  ? "各难度独立保存，暂停后可随时继续。"
-                  : page === "levels"
+                </h1>
+                <p>
+                  {page === "levels"
                     ? "每个难度各有 1000 关，进度独立保存。"
                     : page === "ranking"
                       ? "每一次突破都值得被看见。各自挑战，共享精彩。"
                       : "记录每一个小小的突破，收集属于你的成就。"}
-              </p>
+                </p>
+              </div>
+              {tierPicker}
             </div>
-            {tierPicker}
-          </div>
+          )}
           {game.error && (
             <div className="notice" role="status">
               <CloudOff size={17} />
@@ -826,43 +826,33 @@ export default function App() {
           {page === "play" && (
             <div className="play-layout">
               <section className="game-card">
-                <div className="game-top">
-                  <div className="level-title">
-                    <span className="level-icon">
-                      <Flag size={21} />
-                    </span>
-                    <div>
-                      <div className="level-meta">
-                        当前关卡 <span>/ 1000</span>
-                      </div>
-                      <h2>
-                        第 {String(game.level?.id || 1).padStart(3, "0")} 关{" "}
+                {tierPicker}
+                <div className="game-header">
+                  <div className="game-top">
+                    <h1 className="level-title">
+                      第 {String(game.level?.id || 1).padStart(3, "0")} 关
+                      {/* The tier picker is hidden while the board fills the screen. */}
+                      {(focused || fullscreen) && (
                         <span
                           className={`difficulty diff-${game.level?.difficulty || 0}`}
                         >
                           <i />
                           {TIERS[game.tier]}
                         </span>
-                      </h2>
+                      )}
+                    </h1>
+                    <div className="lives" aria-label={`剩余 ${lives} 次机会`}>
+                      {[0, 1, 2].map((i) => (
+                        <Heart
+                          key={i}
+                          size={23}
+                          fill={i < lives ? "currentColor" : "none"}
+                          className={i >= lives ? "empty" : ""}
+                        />
+                      ))}
                     </div>
                   </div>
-                  <div className="lives" aria-label={`剩余 ${lives} 次机会`}>
-                    {[0, 1, 2].map((i) => (
-                      <Heart
-                        key={i}
-                        size={23}
-                        fill={i < lives ? "currentColor" : "none"}
-                        className={i >= lives ? "empty" : ""}
-                      />
-                    ))}
-                  </div>
-                </div>
-                <div className="game-subline">
-                  <span>
-                    <span className="tiny-dot" />{" "}
-                    {zoomed ? "滑动查看棋盘" : "点击畅通的箭头，让它自由飞出"}
-                  </span>
-                  <div>
+                  <div className="game-subline">
                     {game.tier >= 1 && (
                       <IconButton
                         label={zoomed ? "还原棋盘" : "放大棋盘"}
@@ -896,11 +886,11 @@ export default function App() {
                       <button
                         type="button"
                         className="focus-button"
+                        {...iconLabel(focused ? "退出清屏" : "清屏")}
                         aria-pressed={focused}
                         onClick={toggleFocus}
                       >
-                        {focused ? <Minimize2 size={16} /> : <Scan size={16} />}
-                        {focused ? "退出清屏" : "清屏"}
+                        {focused ? <Minimize2 size={18} /> : <Scan size={18} />}
                       </button>
                     ) : (
                       <IconButton
@@ -998,7 +988,7 @@ export default function App() {
                   {game.busy && (
                     <div className="board-overlay">
                       <LoaderCircle className="spin" size={28} />
-                      <p>正在打开小小迷局…</p>
+                      <p>加载中…</p>
                     </div>
                   )}
                   {!game.busy && !game.level && (
@@ -1041,9 +1031,11 @@ export default function App() {
                   )}
                 </div>
                 <div className="game-status">
-                  <span>
-                    <Target size={15} />
-                    <span className="remaining-label">剩余箭头</span>{" "}
+                  <span
+                    role="img"
+                    aria-label={`剩余箭头 ${remaining}，共 ${game.level?.arrows.length ?? 0} 支`}
+                  >
+                    <Target size={16} />
                     <b>{String(remaining).padStart(2, "0")}</b>
                     <span className="status-divider">
                       / {game.level?.arrows.length || "—"}
@@ -1062,24 +1054,24 @@ export default function App() {
                     role="timer"
                     aria-label={`剩余时间 ${secondsLeft} 秒`}
                   >
-                    <Timer size={15} />
-                    剩余 {time(secondsLeft)}
+                    <Timer size={16} />
+                    {time(secondsLeft)}
                   </span>
                 </div>
                 <div className="game-controls">
                   <button
+                    {...iconLabel("重新开始")}
                     onClick={() => setModal("reset")}
                     disabled={game.busy || !game.level}
                   >
                     <span className="control-icon">
-                      <RotateCcw size={21} />
+                      <RotateCw size={21} />
                     </span>
-                    <span>重新开始</span>
                   </button>
                   <button
                     className="hint-control"
                     onClick={getHint}
-                    aria-label={`提示，剩余 ${hintsLeft} 次`}
+                    {...iconLabel(`提示，剩余 ${hintsLeft} 次`)}
                     disabled={
                       !hintsLeft ||
                       hint !== null ||
@@ -1095,10 +1087,10 @@ export default function App() {
                     <span className="control-icon">
                       <Lightbulb size={23} />
                     </span>
-                    <span>{hintsLeft ? "给点提示" : "提示用完"}</span>
                     <span className="control-badge">{hintsLeft}</span>
                   </button>
                   <button
+                    {...iconLabel("撤销一步")}
                     onClick={() => {
                       if (game.act("undo")) setHint(null);
                     }}
@@ -1114,10 +1106,10 @@ export default function App() {
                     <span className="control-icon">
                       <Undo2 size={21} />
                     </span>
-                    <span>撤销一步</span>
                   </button>
                   <span className="controls-separator" />
                   <button
+                    {...iconLabel(game.paused ? "继续游戏" : "暂停游戏")}
                     onClick={() => safe(() => game.setPaused(!game.paused))}
                     disabled={
                       game.busy || game.timedOut || state?.done || !lives
@@ -1126,7 +1118,6 @@ export default function App() {
                     <span className="control-icon">
                       {game.paused ? <Play size={20} /> : <Pause size={20} />}
                     </span>
-                    <span>{game.paused ? "继续游戏" : "暂停游戏"}</span>
                   </button>
                 </div>
                 <div className="game-footnote">
@@ -1144,17 +1135,17 @@ export default function App() {
                     )}{" "}
                     {game.profile
                       ? {
-                          saving: "正在保存你的每一步",
-                          saved: "进度已自动保存到云端",
+                          saving: "保存中…",
+                          saved: "已同步",
                           offline: "进度保存在本机，恢复连接后自动同步",
                           conflict: "另一台设备已更新，请载入最新进度",
                           guest: "本机练习模式",
                         }[game.sync]
-                      : "访客模式 · 登录后可同步进度"}
+                      : "进度保存在本机"}
                   </span>
                   {!game.profile && (
                     <button onClick={() => setModal("auth")}>
-                      立即登录 <ArrowUpRight size={13} />
+                      登录 <ArrowUpRight size={13} />
                     </button>
                   )}
                 </div>
@@ -1162,7 +1153,7 @@ export default function App() {
               <aside className="right-column">
                 <section className="progress-card">
                   <div className="card-heading">
-                    <h3>我的解谜旅程</h3>
+                    <h3>通关进度</h3>
                     <span className="round-icon">
                       <MapPin size={17} />
                     </span>
@@ -1180,7 +1171,6 @@ export default function App() {
                   </div>
                   <div className="progress-caption">
                     <span>已完成 {(cleared / 10).toFixed(1)}%</span>
-                    <span>慢慢走，总会到达</span>
                   </div>
                   <div className="journey-stats">
                     <div>
@@ -1217,7 +1207,6 @@ export default function App() {
                       LIVE
                     </span>
                   </div>
-                  <p className="card-description">和世界各地的玩家一起向前</p>
                   {rankError ? (
                     <div className="rank-empty">
                       <CloudOff size={25} />
@@ -1272,7 +1261,7 @@ export default function App() {
                     <Lightbulb size={22} />
                   </span>
                   <div>
-                    <h3>一个小小的提示</h3>
+                    <h3>解谜提示</h3>
                     <p>
                       沿箭头前方追踪阻挡。
                       <br />
@@ -1600,7 +1589,7 @@ export default function App() {
                     </div>
                     {game.profile.unlocked === 1001 && (
                       <Button onClick={() => setModal("journey")}>
-                        <RotateCcw size={16} />
+                        <RotateCw size={16} />
                         开启全新旅程
                       </Button>
                     )}
@@ -1826,7 +1815,7 @@ export default function App() {
         {(modal === "reset" || modal === "journey") && (
           <div className="confirm-actions">
             <Button variant="secondary" onClick={() => setModal(null)}>
-              再想想
+              取消
             </Button>
             <Button
               onClick={() =>
@@ -1840,7 +1829,7 @@ export default function App() {
                 })
               }
             >
-              <RotateCcw size={16} />
+              <RotateCw size={16} />
               {modal === "reset" ? "重新开始本关" : "开启新旅程"}
             </Button>
           </div>
@@ -1983,7 +1972,7 @@ export default function App() {
               })
             }
           >
-            <RotateCcw size={17} />
+            <RotateCw size={17} />
             再试一次
           </Button>
           {tierPicker}

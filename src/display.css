@@ -6,32 +6,10 @@
   justify-content: center;
   background: #e5eee1;
   color: var(--green);
-  border-radius: 20px;
-  min-height: 32px;
-}
-.theme-button {
-  min-width: 32px;
-}
-.focus-button {
-  padding: 0 10px;
-  font-size: 12px;
-  font-weight: 600;
-  gap: 4px;
-  white-space: nowrap;
-}
-.game-subline > div {
-  align-items: center;
-}
-@media (max-width: 800px), (pointer: coarse) {
-  .game-subline .icon-button {
-    width: 32px;
-    height: 32px;
-    color: #658071;
-  }
-  .game-subline .icon-button svg {
-    width: 17px;
-    height: 17px;
-  }
+  border-radius: 50%;
+  width: 32px;
+  height: 32px;
+  padding: 0;
 }
 /* Do not compress the avatar or break account names across lines when
    the tablet sidebar and the full set of toolbar actions are visible. */
@@ -70,15 +48,6 @@
   .game-footnote {
     margin-inline: -12px;
   }
-  .game-subline {
-    margin: 10px 0;
-  }
-  .game-subline > span {
-    font-size: 10px;
-  }
-  .game-status, .game-controls > button {
-    font-size: 11px;
-  }
   .game-controls {
     gap: clamp(8px, 4vw, 20px);
   }
@@ -87,16 +56,27 @@
   .topbar > .brand-small {
     font-size: 23px;
   }
-  .game-subline > span {
-    max-width: 38%;
-    line-height: 1.5;
+  .game-top {
+    gap: 6px;
+  }
+  .level-title {
+    font-size: 15px;
+  }
+  .lives {
+    gap: 1px;
+  }
+  .lives svg {
+    width: 16px;
+  }
+  .game-subline {
+    gap: 0;
   }
 }
 
 /* Keep the actual game mounted. Hiding the rest of the page also keeps
    its navigation out of keyboard and assistive-technology focus order. */
 .is-focused :is(.sidebar, .topbar, .page-heading, .right-column, .page-footer,
-  .mobile-nav, .game-footnote, .level-meta, .level-icon, .game-subline > span) {
+  .mobile-nav, .game-footnote, .game-card > .tier-picker) {
   display: none;
 }
 .is-focused .workspace {
@@ -112,7 +92,7 @@
 .is-focused .play-layout .game-card {
   /* The height budget includes the two status rows and action buttons.
      dvh tracks mobile address-bar changes without using fullscreen APIs. */
-  --controls-height: 164px;
+  --controls-height: 142px;
   --space: calc(100dvh - var(--controls-height) - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   display: grid;
   grid-template-columns: 1fr auto;
@@ -129,12 +109,16 @@
   border: none;
   box-shadow: none;
 }
+/* Let the landscape grid place the two tool groups on separate rows. */
+.is-focused .game-header {
+  display: contents;
+}
 .is-focused .game-top {
   justify-content: flex-start;
   gap: 12px;
   padding-left: 5px;
 }
-.is-focused .level-title h2 {
+.is-focused .level-title {
   font-size: 16px;
   gap: 5px;
 }
@@ -176,19 +160,11 @@
   padding: 8px 0 0;
   gap: min(6vw, 32px);
 }
-.is-focused .game-controls > button {
-  font-size: 11px;
-  gap: 4px;
-}
-.is-focused .control-icon {
-  width: 44px;
-  height: 40px;
-}
 /* On short phones spend less height on gutters, keeping the buttons
    large enough to tap while leaving more space for the portrait grid. */
 @media (max-height: 740px) and (orientation: portrait) {
   .is-focused .play-layout .game-card {
-    --controls-height: 146px;
+    --controls-height: 123px;
     row-gap: 4px;
   }
   .is-focused .game-controls {
@@ -214,11 +190,11 @@
     column-gap: 8px;
     row-gap: 12px;
   }
-  .is-focused .game-card > :is(.game-top, .game-subline, .game-status, .game-controls) {
+  .is-focused .game-card :is(.game-top, .game-subline, .game-status, .game-controls) {
     grid-column: 2;
     justify-content: space-between;
   }
-  .is-focused .game-subline > div {
+  .is-focused .game-card .game-subline {
     width: 100%;
     justify-content: space-evenly;
   }
@@ -229,14 +205,8 @@
   .is-focused .game-card .portrait {
     max-width: calc((100dvh - 12px) * 37 / 54);
   }
-  .is-focused .game-status:has(.combo-meter) .remaining-label {
-    display: none;
-  }
   .is-focused .game-controls {
     gap: 5px;
-  }
-  .is-focused .game-controls > button {
-    min-width: 48px;
   }
 }
 
@@ -276,10 +246,9 @@
 }
 [data-theme="dark"] :is(.sidebar-label, .nav-item, .nav-count, .sidebar-help,
   .sidebar-copyright, .little-note > span, .breadcrumb, .breadcrumb span, .connection,
-  .profile-button > svg, .icon-button, .eyebrow, .page-heading p, .level-meta,
-  .level-meta span, .game-subline, .board-overlay p, .game-status, .status-divider,
+  .profile-button > svg, .icon-button, .eyebrow, .page-heading p, .board-overlay p, .game-status, .status-divider,
   .game-controls > button, .game-footnote, .journey-count > span, .progress-caption,
-  .journey-stats span, .live-label, .card-description, .rank-number, .rank-row > div > span,
+  .journey-stats span, .live-label, .rank-number, .rank-row > div > span,
   .rank-row > b > small, .rank-empty, .rank-empty p, .rank-empty > span, .page-footer,
   .page-footer button, .section-top p, .chapter-tabs button, .level-legend,
   .map-footer, .rank-table-row > span:nth-last-child(2) > small, .large-empty,
@@ -289,7 +258,7 @@
   .mobile-nav button, .daily-content small, .daily-content p) {
   color: var(--caption);
 }
-[data-theme="dark"] :is(.level-icon, .avatar, .difficulty, .control-icon,
+[data-theme="dark"] :is(.avatar, .difficulty, .control-icon,
   .round-icon, .rank-avatar, .soft-badge, .button-secondary, .achievement-icon,
   .certificate-history button, .auth-mark, .large-avatar, .pause-circle,
   .daily-entry, .theme-button, .focus-button, .help-content > svg, .nav-item.active,

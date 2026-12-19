@@ -25,10 +25,11 @@ export function ComboMeter({
   return (
     <div
       className="combo-meter"
+      role="timer"
       aria-label={`连击 ${combo.count} 次，剩余 ${seconds} 秒`}
     >
       <Zap size={14} fill="currentColor" />
-      <strong>连击 ×{combo.count}</strong>
+      <strong>×{combo.count}</strong>
       <span>{seconds}s</span>
     </div>
   );
