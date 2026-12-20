@@ -15,6 +15,9 @@ export type Level = {
   // Square catalogs omit height. The original size is the row width.
   size: number;
   height?: number;
+  // The motif and sampling scale identify the original silhouette.
+  shape?: string;
+  scale?: number;
   difficulty: number;
   arrows: Arrow[];
 };
@@ -46,7 +49,7 @@ export const ROUND_DURATION_MS = 3 * 60 * 1000;
 // Only recorded pauses extend the original deadline. Changing difficulty
 // or reloading a running round never grants additional play time.
 export function roundDuration(tier: Tier) {
-  return [ROUND_DURATION_MS, 270000, 330000, 420000][tier];
+  return [ROUND_DURATION_MS, 270000, 330000, 420000, 420000][tier];
 }
 export function roundExpired(
   started: number,
@@ -203,8 +206,8 @@ export function starsFor(s: GameState) {
 
 // Stable keys identify separate saves. Difficulty within a tier still
 // determines the challenge badge and scoring for each individual level.
-export const TIERS = ["初级", "中级", "高级", "困难"] as const;
-export type Tier = 0 | 1 | 2 | 3;
+export const TIERS = ["初级", "中级", "高级", "困难", "万象"] as const;
+export type Tier = 0 | 1 | 2 | 3 | 4;
 export function isTier(value: unknown): value is Tier {
   return (
     typeof value === "number" &&

@@ -385,7 +385,7 @@ test("guest slots preserve moves, unlocks and deadlines on switching and failed 
     return Response.json(
       getLevel(
         Number(url.searchParams.get("id")),
-        Number(url.searchParams.get("tier")) as 0 | 1 | 2 | 3,
+        Number(url.searchParams.get("tier")) as 0 | 1 | 2 | 3 | 4,
       ),
     );
   };
@@ -415,13 +415,13 @@ test("guest slots preserve moves, unlocks and deadlines on switching and failed 
     const hintTimes = useGame.getState().guestTimes;
     assert.equal(hintTimes?.length, 1);
     assert.ok(await useGame.getState().checkIn());
-    for (const tier of [1, 2, 3] as const) {
+    for (const tier of [1, 2, 3, 4] as const) {
       await useGame.getState().switchTier(tier);
       assert.equal(useGame.getState().guestLevel, 1);
       const active = useGame.getState();
       assert.equal(
         active.deadline! - active.guestStarted!,
-        [180000, 270000, 330000, 420000][tier],
+        [180000, 270000, 330000, 420000, 420000][tier],
       );
       assert.deepEqual(useGame.getState().trace, []);
       useGame.getState().act(solveLevel(getLevel(1, tier))[0]);
@@ -429,7 +429,7 @@ test("guest slots preserve moves, unlocks and deadlines on switching and failed 
     // Failed loads leave the active tier and its persisted trace intact.
     unavailable = true;
     await assert.rejects(useGame.getState().switchTier(0));
-    assert.equal(useGame.getState().tier, 3);
+    assert.equal(useGame.getState().tier, 4);
     unavailable = false;
     await useGame.getState().switchTier(0);
     assert.equal(useGame.getState().deadline, deadline);

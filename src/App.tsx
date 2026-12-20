@@ -425,7 +425,7 @@ export default function App() {
   const myRank = rankings.findIndex((r) => r.id === game.profile?.id) + 1;
   // Keep switching available even after a timeout or the third mistake.
   const tierPicker = (
-    <div className="tier-picker" role="group" aria-label="选择难度">
+    <div className="tier-picker" role="group" aria-label="选择模式">
       {TIERS.map((label, index) => (
         <button
           key={label}
@@ -615,8 +615,13 @@ export default function App() {
     c.fillRect(50, 180, 900, 900 + extraHeight);
     // Draw guides first so they never interrupt the exported arrow lines.
     c.fillStyle = palette.getPropertyValue("--grid-dot");
+    // Keep exported guides within the original silhouette after moves.
+    const guides = game.level.shape
+      ? new Set(game.level.arrows.flatMap(a => a.points.map(p => p.join(","))))
+      : null;
     for (let row = 0; row < (game.level.height ?? game.level.size); row++) {
       for (let col = 0; col < game.level.size; col++) {
+        if (guides && !guides.has([col, row].join(","))) continue;
         c.beginPath();
         c.arc(
           100 + col * unit,
@@ -795,7 +800,7 @@ export default function App() {
                 </h1>
                 <p>
                   {page === "levels"
-                    ? "每个难度各有 1000 关，进度独立保存。"
+                    ? "每种模式各有 1000 关，进度独立保存。"
                     : page === "ranking"
                       ? "每一次突破都值得被看见。各自挑战，共享精彩。"
                       : "记录每一个小小的突破，收集属于你的成就。"}
@@ -832,12 +837,12 @@ export default function App() {
                     <h1 className="level-title">
                       第 {String(game.level?.id || 1).padStart(3, "0")} 关
                       {/* The tier picker is hidden while the board fills the screen. */}
-                      {(focused || fullscreen) && (
+                      {(focused || fullscreen || game.level?.shape) && (
                         <span
-                          className={`difficulty diff-${game.level?.difficulty || 0}`}
+                          className={`difficulty diff-${game.level?.difficulty || 0} ${game.level?.shape ? "motif" : ""}`}
                         >
-                          <i />
-                          {TIERS[game.tier]}
+                          {!game.level?.shape && <i />}
+                          {game.level?.shape ?? TIERS[game.tier]}
                         </span>
                       )}
                     </h1>
@@ -907,7 +912,7 @@ export default function App() {
                   </div>
                 </div>
                 <div
-                  className={`board-wrap ${game.level?.height ? "portrait" : ""} ${game.paused ? "is-paused" : ""}`}
+                  className={`board-wrap ${game.level?.shape ? "silhouette" : ""} ${game.level?.height && !game.level.shape ? "portrait" : ""} ${game.paused ? "is-paused" : ""}`}
                 >
                   <div className="board-corner corner-tl" />
                   <div className="board-corner corner-tr" />
@@ -950,7 +955,18 @@ export default function App() {
                             />
                           </pattern>
                         </defs>
-                        <rect
+                        {/* A single path preserves the silhouette without one DOM node per cell. */}
+                        {game.level.shape ? (
+                          <path
+                            pointerEvents="none"
+                            stroke="var(--grid-dot)"
+                            strokeLinecap="round"
+                            strokeWidth={2 * dotRadius}
+                            d={game.level.arrows.flatMap(a => a.points.map(([x, y]) =>
+                              `M${(x + 1) * CELL_SIZE} ${(y + 1) * CELL_SIZE}h0`,
+                            )).join("")}
+                          />
+                        ) : <rect
                           x={CELL_SIZE / 2}
                           y={CELL_SIZE / 2}
                           pointerEvents="none"
@@ -959,7 +975,7 @@ export default function App() {
                             (game.level.height ?? game.level.size) * CELL_SIZE
                           }
                           fill="url(#dots)"
-                        />
+                        />}
                         <AnimatePresence
                           onExitComplete={() => setFlightPending(false)}
                           key={`${game.level.id}-${game.run?.id || game.guestStarted}`}

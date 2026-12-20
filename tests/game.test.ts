@@ -11,6 +11,7 @@ import {
   type Point,
 } from "../shared/game.ts";
 import { analyzeLevel, solveLevel } from "../server/level-analysis.ts";
+import { shapeMask } from "../scripts/lib/shapes.ts";
 import { qualityTarget } from "../server/level-quality.ts";
 test("all 1000 fixed rectangular levels are unique, non-overlapping and solvable", () => {
   assert.equal(catalog.length, 1000);
@@ -111,70 +112,81 @@ test("every extra tier meets its opening, depth, area and arrow budgets", async 
       assert.ok(!layouts.has(key));
       layouts.add(key);
       if (!tier) continue;
-      const target = tierTarget(tier, level.difficulty);
       const m = analyzeLevel(level);
-      assert.equal(level.size, target.size);
-      assert.equal(level.height, target.height);
       openingCounts.add(m.openingMoves);
-      assert.ok(
-        m.openingMoves >= target.minOpenings &&
-          m.openingMoves <= target.maxOpenings,
-      );
-      // Check each opening independently against the same untouched board.
-      // Two partial blockers do not count as two productive first moves.
-      const starts = available(level, []);
-      const productive = starts.filter((first) =>
-        available(level, [first]).some((id) => !starts.includes(id)),
-      );
-      assert.equal(starts.length, m.openingMoves);
-      assert.equal(productive.length, m.productiveOpenings);
-      assert.ok(productive.length > 0 && productive.length < starts.length);
-      assert.ok(
-        m.arrowCount >= target.minArrows && m.arrowCount <= target.maxArrows,
-      );
-      assert.ok(
-        m.dependencyDepth >= target.minDepth &&
-          m.dependencyDepth <= target.maxDepth,
-      );
-      assert.ok(
-        m.inwardRatio >= target.minInward &&
-          m.coverage >= target.minCoverage &&
-          m.turningRatio >= target.minTurning,
-      );
-      // The nearest available choice is evaluated on final, shuffled IDs.
-      assert.ok(
-        m.longestLocalRun <= target.maxRun &&
-          m.longestCloseRun <= target.maxRun,
-      );
-      assert.ok(
-        m.farRatio >= target.minFar && m.remoteRatio >= target.minRemote,
-      );
-      // A fork must be caused by play. Extra opening choices and
-      // continually following the last move do not satisfy these gates.
-      assert.ok(m.forks >= target.minForks && m.peakChoices >= 3);
-      assert.ok(m.multiUnlocks >= target.minBursts && m.maxBurst >= 3);
-      assert.ok(m.noUnlockMoves >= m.arrowCount * target.minStopRatio);
-      assert.ok(m.remoteStops >= target.minRemoteStops);
-      assert.ok(
-        m.longestWinding <= target.maxWinding &&
-          m.longestStraight <= target.maxStraight,
-      );
-      // Verify a mix on the actual nearest route. Parallel choices must
-      // be usable side by side while independent remote forks still exist.
-      assert.ok(m.inlineMoves > 0 && m.forks > m.parallelForks);
-      assert.ok(m.parallelForks >= target.minParallel);
-      assert.ok(m.parallelMoves >= target.minParallel);
-      assert.ok(m.laneSwitches >= target.minParallelOptions);
-      assert.ok(m.longestInline <= target.maxInline);
-      assert.ok(m.inlineMoves <= m.arrowCount * target.maxInlineRatio);
-      assert.ok(m.delayedJumps >= target.minDelayed);
-      assert.ok(m.offAxisReturns >= target.minReturns);
-      assert.ok(m.localReturns >= target.minLocalReturns);
-      assert.ok(m.singleRuns >= target.minSingleRuns);
-      assert.ok(m.longRuns >= target.minLongRuns);
-      if (tier === 3) {
-        assert.ok(m.dependencyDepth < m.arrowCount);
-        assert.ok(m.localReturns >= 1 && m.longestCloseRun >= 5);
+      if (tier === 4) {
+        // Measure against the intended silhouette, excluding negative space.
+        const { mask, size, height } = shapeMask(level.shape!, level.scale!);
+        assert.equal(level.size, size);
+        assert.equal(level.height, height);
+        const points = level.arrows.flatMap((a) => a.points);
+        assert.ok(points.every(([x, y]) => mask[y * size + x] === 1));
+        assert.ok(points.length >= mask.reduce((sum, v) => sum + v, 0) * 0.9);
+        assert.ok(m.openingMoves >= 2 && m.forks && m.dependencyDepth >= 4);
+      } else {
+        const target = tierTarget(tier, level.difficulty);
+        assert.equal(level.size, target.size);
+        assert.equal(level.height, target.height);
+        assert.ok(
+          m.openingMoves >= target.minOpenings &&
+            m.openingMoves <= target.maxOpenings,
+        );
+        // Check each opening independently against the same untouched board.
+        // Two partial blockers do not count as two productive first moves.
+        const starts = available(level, []);
+        const productive = starts.filter((first) =>
+          available(level, [first]).some((id) => !starts.includes(id)),
+        );
+        assert.equal(starts.length, m.openingMoves);
+        assert.equal(productive.length, m.productiveOpenings);
+        assert.ok(productive.length > 0 && productive.length < starts.length);
+        assert.ok(
+          m.arrowCount >= target.minArrows && m.arrowCount <= target.maxArrows,
+        );
+        assert.ok(
+          m.dependencyDepth >= target.minDepth &&
+            m.dependencyDepth <= target.maxDepth,
+        );
+        assert.ok(
+          m.inwardRatio >= target.minInward &&
+            m.coverage >= target.minCoverage &&
+            m.turningRatio >= target.minTurning,
+        );
+        // The nearest available choice is evaluated on final, shuffled IDs.
+        assert.ok(
+          m.longestLocalRun <= target.maxRun &&
+            m.longestCloseRun <= target.maxRun,
+        );
+        assert.ok(
+          m.farRatio >= target.minFar && m.remoteRatio >= target.minRemote,
+        );
+        // A fork must be caused by play. Extra opening choices and
+        // continually following the last move do not satisfy these gates.
+        assert.ok(m.forks >= target.minForks && m.peakChoices >= 3);
+        assert.ok(m.multiUnlocks >= target.minBursts && m.maxBurst >= 3);
+        assert.ok(m.noUnlockMoves >= m.arrowCount * target.minStopRatio);
+        assert.ok(m.remoteStops >= target.minRemoteStops);
+        assert.ok(
+          m.longestWinding <= target.maxWinding &&
+            m.longestStraight <= target.maxStraight,
+        );
+        // Verify a mix on the actual nearest route. Parallel choices must
+        // be usable side by side while independent remote forks still exist.
+        assert.ok(m.inlineMoves > 0 && m.forks > m.parallelForks);
+        assert.ok(m.parallelForks >= target.minParallel);
+        assert.ok(m.parallelMoves >= target.minParallel);
+        assert.ok(m.laneSwitches >= target.minParallelOptions);
+        assert.ok(m.longestInline <= target.maxInline);
+        assert.ok(m.inlineMoves <= m.arrowCount * target.maxInlineRatio);
+        assert.ok(m.delayedJumps >= target.minDelayed);
+        assert.ok(m.offAxisReturns >= target.minReturns);
+        assert.ok(m.localReturns >= target.minLocalReturns);
+        assert.ok(m.singleRuns >= target.minSingleRuns);
+        assert.ok(m.longRuns >= target.minLongRuns);
+        if (tier === 3) {
+          assert.ok(m.dependencyDepth < m.arrowCount);
+          assert.ok(m.localReturns >= 1 && m.longestCloseRun >= 5);
+        }
       }
       const cells = new Set<number>();
       for (const arrow of level.arrows) {
@@ -201,13 +213,13 @@ test("every extra tier meets its opening, depth, area and arrow budgets", async 
     // Guard against all boards settling on the same entrance count.
     if (tier) assert.ok(openingCounts.size >= 4);
   }
-  assert.equal(layouts.size, 4000);
+  assert.equal(layouts.size, 5000);
 });
 
 test("each tier expires at its exact deadline", async () => {
   const { roundExpired, roundDuration } = await import("../shared/game.ts");
-  const seconds = [180, 270, 330, 420];
-  for (const tier of [0, 1, 2, 3] as const) {
+  const seconds = [180, 270, 330, 420, 420];
+  for (const tier of [0, 1, 2, 3, 4] as const) {
     const duration = seconds[tier] * 1000;
     assert.equal(roundDuration(tier), duration);
     assert.equal(roundExpired(1000, 999 + duration, tier), false);

@@ -16,11 +16,15 @@ export const catalog = (levels as Level[]).map((level) =>
     : level,
 );
 // Parse the large portrait catalog as data, avoiding millions of TypeScript
-// syntax nodes during compilation. The deployment includes both JSON files.
+// syntax nodes during compilation. The deployment includes all JSON files.
 const extra = JSON.parse(
   readFileSync(new URL("../data/levels-extra.json", import.meta.url), "utf8"),
 ) as Level[][];
-export const catalogs: Level[][] = [catalog, ...extra];
+// Keep silhouette releases independent of the rectangular catalogs.
+const shapes = JSON.parse(
+  readFileSync(new URL("../data/levels-shapes.json", import.meta.url), "utf8"),
+) as Level[];
+export const catalogs: Level[][] = [catalog, ...extra, shapes];
 if (
   catalogs.length !== TIERS.length ||
   catalogs.some(

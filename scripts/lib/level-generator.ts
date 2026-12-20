@@ -21,6 +21,7 @@ export function generateCandidate(
   seed: number,
   minArrows = 0,
   height = size,
+  mask?: Uint8Array,
 ): Level {
   // During placement cells can only be added. The occupied extremes
   // tell us whether an entire exit is clear in constant time, even on
@@ -59,6 +60,12 @@ export function generateCandidate(
   }
   // A one-based ray ID limits which tails can grow across each exit.
   const lastRay = new Uint16Array(size * height);
+  // Outside cells forbid placement but never block a ray crossing a hollow.
+  // Only real arrows contribute to row and column extremes.
+  if (mask)
+    mask.forEach((cell, i) => {
+      if (!cell) occupied[i] = 32767;
+    });
   if (minArrows) {
     placeGroups();
     return finishBoard();
@@ -127,6 +134,8 @@ export function generateCandidate(
       x += dx, y += dy
     ) {
       rays[y * size + x]++;
+      // Protect the full exit, including cells beyond gaps in the silhouette.
+      if (mask) lastRay[y * size + x] = arrows.length;
     }
   }
 
@@ -470,7 +479,7 @@ export function generateCandidate(
     // Extend tails only across cells outside all later exit rays.
     // This preserves the reverse solution even in densely packed pockets.
 
-    if (minArrows)
+    if (minArrows || mask)
       for (let pass = 0; pass < (height === size ? 10 : 30); pass++)
         for (const a of arrows) {
           const [x, y] = a.points[0];
@@ -498,7 +507,7 @@ export function generateCandidate(
         }
     // Route an interior segment around an empty rectangle. The head and
     // direction stay fixed. Only earlier arrows may acquire new blockers.
-    if (minArrows) {
+    if (minArrows || mask) {
       const clear = (x: number, y: number, id: number) =>
         inside(x, y) &&
         occupied[y * size + x] < 0 &&

@@ -303,8 +303,8 @@ test("accounts, authoritative progress, cross-device resume, ranking, certificat
     assert.equal((await alice.call("leaderboard")).data[0].completed, 1000);
     // The same account can play level one in each tier simultaneously.
     // A run ID from another slot must never be replayed against this board.
-    assert.equal((await alice.call("level?id=1&tier=4")).status, 400);
-    for (const tier of [1, 2, 3] as const) {
+    assert.equal((await alice.call("level?id=1&tier=5")).status, 400);
+    for (const tier of [1, 2, 3, 4] as const) {
       const suffix = `?tier=${tier}`;
       const slot = (await alice.call("me" + suffix)).data;
       assert.equal(slot.unlocked, 1);

@@ -2828,7 +2828,7 @@ h1 {
 }
 .tier-picker button {
   flex: 1;
-  padding: 0 16px;
+  padding: 0 10px;
   height: 48px;
   white-space: nowrap;
   color: #53695e;
@@ -2874,7 +2874,7 @@ h1 {
     gap: 16px;
   }
   .tier-picker button {
-    padding: 0 8px;
+    padding: 0 3px;
   }
 }
 
@@ -2886,6 +2886,14 @@ h1 {
 }
 .portrait .game-board {
   padding: 0;
+}
+/* Filled heads need a legible stem even on the smallest animal outlines. */
+.silhouette .arrow > g {
+  stroke-width: 8;
+}
+.difficulty.motif {
+  font-size: 11px;
+  white-space: nowrap;
 }
 .portrait .arrow > g {
   stroke-width: 7;

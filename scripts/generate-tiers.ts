@@ -17,7 +17,7 @@ const reports = [];
 // Each ID gets an independent seed range, including rare combinations
 // of dense boards, early forks and long-distance returns.
 const attemptsPerLevel = 32768;
-for (let tier = 1; tier < TIERS.length; tier++) {
+for (let tier = 1; tier <= 3; tier++) {
   const levels: Level[] = [];
   const metrics: ReturnType<typeof analyzeLevel>[] = [];
   for (let id = 1; id <= TOTAL_LEVELS; id++) {

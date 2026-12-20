@@ -8,10 +8,11 @@
   },
   "scripts": {
     "dev": "tsx watch server/index.ts",
-    "build": "tsc --noEmit && vite build && tsc -p tsconfig.server.json && node -e \"require('node:fs').copyFileSync('data/levels-extra.json','dist-server/data/levels-extra.json')\"",
+    "build": "tsc --noEmit && vite build && tsc -p tsconfig.server.json && node -e \"for (const file of ['levels-extra.json','levels-shapes.json']) require('node:fs').copyFileSync('data/'+file,'dist-server/data/'+file)\"",
     "start": "NODE_ENV=production node dist-server/server/index.js",
     "test": "tsx --test tests/*.test.ts",
     "levels:generate": "tsx scripts/generate-levels.ts",
+    "levels:shapes": "tsx scripts/generate-shapes.ts",
     "levels:tiers": "tsx scripts/generate-tiers.ts",
     "build:vercel": "node scripts/check-deploy.mjs && npm run build",
     "deploy:link": "node scripts/deploy-link.mjs",

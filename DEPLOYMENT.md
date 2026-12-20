@@ -18,7 +18,7 @@ Token 属于秘密，只填到 Vercel 的环境变量中，不要放在代码或
 
 ## 2. 推送仓库并生成部署链接
 
-将当前项目作为自己的仓库推送。`data/levels.json` 和 `data/levels-extra.json` 必须提交；本地 `data/*.db*`、`.env`、依赖和构建目录均已忽略。
+将当前项目作为自己的仓库推送。`data/levels.json`、`data/levels-extra.json` 和 `data/levels-shapes.json` 必须提交；本地 `data/*.db*`、`.env`、依赖和构建目录均已忽略。
 
 ```sh
 npm run deploy:link -- https://github.com/你的账号/Arrowna
@@ -39,7 +39,7 @@ Vercel 自动使用项目的 Node.js `24.x`、`npm ci`、`npm run build:vercel` 
 
 部署成功后，依次验证：
 
-1. `/api/health` 返回 `ok: true`、`tiers: 4`、`totalLevels: 4000`，证明数据库已连接并初始化。
+1. `/api/health` 返回 `ok: true`、`tiers: 5`、`totalLevels: 5000`，证明数据库已连接并初始化。
 2. 注册一个账号，完成第一关，排行榜出现该账号。
 3. 在另一浏览器或手机使用相同账号登录，看到第二关解锁。
 4. 消除几个箭头，在另一个设备刷新，确认保存进度同步。
