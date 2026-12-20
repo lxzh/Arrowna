@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -7,7 +8,6 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   ArrowUpRight,
   ArrowRight,
@@ -62,7 +62,7 @@ import {
   Zap,
 } from "lucide-react";
 import { useGame, currentWallet, currentPause } from "./store";
-import { checkedIn, HINT_LIMIT } from "../shared/rewards";
+import { checkedIn, comboDeadline, HINT_LIMIT } from "../shared/rewards";
 import {
   ComboMeter,
   comboLabel,
@@ -82,7 +82,7 @@ import {
   type Level,
   type Arrow,
 } from "../shared/game";
-import { tierRoute, request, type Rank } from "./api";
+import { getLevel, tierRoute, request, type Rank } from "./api";
 import { Dialog } from "./components/ui/Dialog";
 import { Button } from "./components/ui/Button";
 import { downloadCertificate } from "./certificate";
@@ -310,9 +310,18 @@ export default function App() {
     [fullscreen, setFullscreen] = useState(false),
     [compact, setCompact] = useState(prefersFocus),
     [focused, setFocused] = useState(false),
-    [flightPending, setFlightPending] = useState(false),
+    [flying, setFlying] = useState<Set<number>>(() => new Set()),
     [resultDismissed, setResultDismissed] = useState(false);
-  const reduced = !!useReducedMotion();
+  // Track simultaneous departures separately so the result waits for the
+  // last tail. Undo cancels only the corresponding flight.
+  const finishFlight = useCallback((id: number) => {
+    setFlying((active) => {
+      if (!active.has(id)) return active;
+      const next = new Set(active);
+      next.delete(id);
+      return next;
+    });
+  }, []);
   const scrollBeforeFocus = useRef<number | null>(null);
   const focusControl = !fullscreen && (compact || focused);
   const themeLabel = game.dark ? "切换到白天模式" : "切换到暗夜模式";
@@ -367,7 +376,7 @@ export default function App() {
   // fresh wall clock before the first frame of a resumed round.
   useLayoutEffect(() => {
     setNow(Date.now());
-  }, [game.paused]);
+  }, [game.paused, game.deadline]);
   // Loading a slot can finish between timer ticks. The first frame must
   // not show more time than the round allows, including after a reset.
   const clock =
@@ -393,6 +402,13 @@ export default function App() {
       return null;
     }
   }, [game.level, game.trace, times, wallet, pause]);
+  // The combo and round clocks may cross second boundaries at different times.
+  const activeCombo = useRef(false);
+  useLayoutEffect(() => {
+    activeCombo.current = !!state && state.combo.count >= 2 &&
+      !game.paused && !state.done && !game.timedOut &&
+      clock < comboDeadline(state.combo.last, wallet);
+  }, [state, game.paused, game.timedOut, clock, wallet]);
   const lives = state?.lives ?? 3;
   const hintsLeft = Math.max(0, HINT_LIMIT - (state?.hints ?? 0));
   const bestLabel = comboLabel(state?.combo.best ?? 0);
@@ -486,8 +502,17 @@ export default function App() {
     const fs = () => setFullscreen(!!document.fullscreenElement);
     document.addEventListener("fullscreenchange", fs);
     const timer = setInterval(() => {
-      setNow(Date.now());
-      useGame.getState().tick();
+      const live = useGame.getState();
+      live.tick();
+      // Preserve timeout precision while updating React only when a visible
+      // second changes. A running combo has its own independent deadline.
+      if (document.hidden) return;
+      const sample = Date.now();
+      const end = (live.deadline ?? 0) - live.clockOffset;
+      setNow((last) => {
+        const changed = Math.ceil((end - last) / 1000) !== Math.ceil((end - sample) / 1000);
+        return changed || activeCombo.current ? sample : last;
+      });
     }, 200);
     return () => {
       clearInterval(interval);
@@ -509,12 +534,22 @@ export default function App() {
     setZoomed(false);
     setShaking(null);
     setResultDismissed(false);
-    setFlightPending(false);
+    setFlying((active) => active.size ? new Set<number>() : active);
     setHint(null);
   }, [game.tier, game.level?.id, game.run?.id, game.guestStarted]);
   useEffect(() => {
+    // Navigating away unmounts the paths and cancels their frame callbacks.
+    if (page !== "play") setFlying((active) => active.size ? new Set<number>() : active);
+  }, [page]);
+  useEffect(() => {
     if (state?.done && !game.timedOut) {
       if (game.sound) sound("win");
+      // Fetch only the next layout during the victory animation. No clock
+      // starts until the player actually enters the next round.
+      if (game.level && game.level.id < 1000)
+        void getLevel(game.level.id + 1, game.tier).catch(() =>
+          console.debug("Next board preload unavailable"),
+        );
       void refreshRanks();
     }
   }, [state?.done, game.timedOut]);
@@ -545,7 +580,7 @@ export default function App() {
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, [modal, page]);
-  function remove(id: number) {
+  const remove = useCallback((id: number) => {
     useGame.getState().tick();
     const live = useGame.getState();
     if (
@@ -561,15 +596,48 @@ export default function App() {
     });
     if (current.done || !current.lives || current.removed.includes(id)) return;
     const ok = canRemove(live.level, id, current.removed);
-    if (!game.act(id)) return;
-    if (ok) setFlightPending(true);
+    if (!live.act(id)) return;
+    if (ok && !window.matchMedia("(prefers-reduced-motion: reduce)").matches)
+      setFlying((active) => new Set(active).add(id));
     if (ok || current.lives === 1) setHint(null);
-    if (game.sound) sound(ok ? "remove" : "error");
+    if (live.sound) sound(ok ? "remove" : "error");
     if (!ok) {
       setShaking(id);
       setTimeout(() => setShaking(null), 450);
     }
-  }
+  }, []);
+  // Timer ticks, rank refreshes and dialogs do not change board geometry.
+  // Keep the SVG children stable until a move or visual cue changes.
+  const arrows = useMemo(() => {
+    const level = game.level;
+    if (!level) return null;
+    const removed = new Set(state?.removed);
+    return level.arrows.map((arrow) => {
+      const present = !removed.has(arrow.id);
+      if (!present && !flying.has(arrow.id)) return null;
+      return (
+        <ArrowPath
+          key={arrow.id}
+          arrow={arrow}
+          level={level}
+          remove={remove}
+          highlight={hint === arrow.id}
+          missed={state?.missed.has(arrow.id) ?? false}
+          shaking={shaking === arrow.id}
+          present={present}
+          onExit={finishFlight}
+        />
+      );
+    });
+  }, [game.level, state, flying, remove, hint, shaking, finishFlight]);
+  // Silhouette dots describe the original board, including cleared cells.
+  const guides = useMemo(() => {
+    const level = game.level;
+    if (!level?.shape) return "";
+    return level.arrows.flatMap(a => a.points.map(([x, y]) =>
+      `M${(x + 1) * CELL_SIZE} ${(y + 1) * CELL_SIZE}h0`,
+    )).join("");
+  }, [game.level]);
   function getHint() {
     if (!game.level || !state || !hintsLeft || hint !== null) return;
     const possible = available(game.level, state.removed);
@@ -963,9 +1031,7 @@ export default function App() {
                             stroke="var(--grid-dot)"
                             strokeLinecap="round"
                             strokeWidth={2 * dotRadius}
-                            d={game.level.arrows.flatMap(a => a.points.map(([x, y]) =>
-                              `M${(x + 1) * CELL_SIZE} ${(y + 1) * CELL_SIZE}h0`,
-                            )).join("")}
+                            d={guides}
                           />
                         ) : <rect
                           x={CELL_SIZE / 2}
@@ -977,25 +1043,7 @@ export default function App() {
                           }
                           fill="url(#dots)"
                         />}
-                        <AnimatePresence
-                          onExitComplete={() => setFlightPending(false)}
-                          key={`${game.level.id}-${game.run?.id || game.guestStarted}`}
-                        >
-                          {game.level.arrows
-                            .filter((a) => !state?.removed.includes(a.id))
-                            .map((a) => (
-                              <ArrowPath
-                                key={`${game.level!.id}-${a.id}`}
-                                arrow={a}
-                                level={game.level!}
-                                remove={remove}
-                                highlight={hint === a.id}
-                                missed={state?.missed.has(a.id) ?? false}
-                                shaking={shaking === a.id}
-                                reduced={reduced}
-                              />
-                            ))}
-                        </AnimatePresence>
+                        {arrows}
                         {hint !== null && (
                           <HintPointer id={hint} level={game.level} />
                         )}
@@ -1109,7 +1157,11 @@ export default function App() {
                   <button
                     {...iconLabel("撤销一步")}
                     onClick={() => {
-                      if (game.act("undo")) setHint(null);
+                      const last = state?.history.at(-1);
+                      if (game.act("undo")) {
+                        setHint(null);
+                        if (last !== undefined) finishFlight(last);
+                      }
                     }}
                     disabled={
                       !state?.history.length ||
@@ -1855,7 +1907,7 @@ export default function App() {
       <Dialog
         open={
           !!state?.done &&
-          !flightPending &&
+          flying.size === 0 &&
           !game.timedOut &&
           !resultDismissed &&
           modal === null
@@ -1995,23 +2047,15 @@ export default function App() {
           {tierPicker}
         </div>
       </Dialog>
-      <AnimatePresence>
-        {toast && (
-          <motion.div
-            role="status"
-            className="toast"
-            initial={{ opacity: 0, y: 15 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 15 }}
-          >
-            <CheckCircle2 size={18} />
-            {toast}
-            <button onClick={() => setToast("")} aria-label="关闭消息">
-              <X size={15} />
-            </button>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {toast && (
+        <div key={toast} role="status" className="toast">
+          <CheckCircle2 size={18} />
+          {toast}
+          <button onClick={() => setToast("")} aria-label="关闭消息">
+            <X size={15} />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

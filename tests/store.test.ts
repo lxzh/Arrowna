@@ -429,10 +429,11 @@ test("guest slots preserve moves, unlocks and deadlines on switching and failed 
     }
     // Failed loads leave the active tier and its persisted trace intact.
     unavailable = true;
-    await assert.rejects(useGame.getState().switchTier(0));
+    await assert.rejects(useGame.getState().load(99));
     assert.equal(useGame.getState().tier, 4);
-    unavailable = false;
+    // Returning to a cached guest board needs no network or timer reset.
     await useGame.getState().switchTier(0);
+    unavailable = false;
     assert.equal(useGame.getState().deadline, deadline);
     assert.deepEqual(useGame.getState().trace, ["hint"]);
     assert.deepEqual(useGame.getState().guestTimes, hintTimes);

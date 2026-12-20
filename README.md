@@ -130,7 +130,7 @@ npm run levels:tiers     # 中级、高级、困难
 | 前端           | React + TypeScript + Vite                                        |
 | UI             | 本地可修改 Button / Dialog，Dialog 使用 shadcn 同源的 Radix 原语 |
 | 图标           | Lucide React                                                     |
-| 动画           | Motion（`motion/react`）                                         |
+| 动画           | SVG、CSS、requestAnimationFrame                                         |
 | 状态及本机队列 | Zustand persist                                                  |
 | 数据           | `@libsql/client`，本地 SQLite 与云端 Turso 共享 SQL 和事务逻辑   |
 | 后端           | Node 原生 HTTP / Vercel Function                                 |

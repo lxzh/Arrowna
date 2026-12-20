@@ -92,3 +92,19 @@ test("portrait flights clear the bottom edge of the last row", () => {
     points(flight.frame(flight.travel).body).every(([, y]) => y > 54 * 36),
   );
 });
+
+test("square silhouettes keep closed arrowheads at rest and in flight", () => {
+  // Both boards have equal dimensions. Only the silhouette uses fill without stroke.
+  const arrow: Arrow = {
+    id: 0,
+    color: 0,
+    points: [
+      [2, 1],
+      [2, 2],
+    ],
+  };
+  const square = createArrowFlight(arrow, 37, 37);
+  assert.ok(square.frame(0).head.endsWith("Z"));
+  assert.ok(square.frame(18).head.endsWith("Z"));
+  assert.ok(!createArrowFlight(arrow, 37).frame(0).head.endsWith("Z"));
+});

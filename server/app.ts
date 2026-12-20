@@ -7,7 +7,7 @@ import {
 } from "node:crypto";
 import { promisify } from "node:util";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { Client, Transaction } from "@libsql/client";
+import type { Client, Row, Transaction } from "@libsql/client";
 import { dayStart, emptyWallet, type Wallet } from "../shared/rewards.ts";
 import {
   changePause,
@@ -86,16 +86,22 @@ async function readBody(req: IncomingMessage) {
   }
 }
 // Rewards are shared across all tiers and journeys of one account.
+const walletQuery =
+  "SELECT tickets,claimed_at AS claimedAt,previous_claim AS previousClaim FROM wallets WHERE user_id=?";
 async function walletFor(
   db: Client | Transaction,
   uid: string,
 ): Promise<Wallet> {
   const row = (
     await db.execute({
-      sql: "SELECT tickets,claimed_at AS claimedAt,previous_claim AS previousClaim FROM wallets WHERE user_id=?",
+      sql: walletQuery,
       args: [uid],
     })
   ).rows[0];
+  return walletFrom(row);
+}
+
+function walletFrom(row: Row | undefined): Wallet {
   return row
     ? {
         tickets: Number(row.tickets),
@@ -142,47 +148,47 @@ export function createApi(db: Client) {
       : { table: "users", where: "id=?" };
   }
   async function profile(id: string, tier: Tier) {
+    // Resolve progress in the same query as the account. A missing slot
+    // starts at one and must never inherit another tier's unlocked level.
     const user = (
       await db.execute({
-        sql: "SELECT id,username,display_name AS name,unlocked,cycle,created_at AS joined FROM users WHERE id=?",
-        args: [id],
+        sql: `SELECT u.id,u.username,u.display_name AS name,u.created_at AS joined,
+          CASE WHEN ?=0 THEN u.unlocked ELSE COALESCE(p.unlocked,1) END AS unlocked,
+          CASE WHEN ?=0 THEN u.cycle ELSE COALESCE(p.cycle,1) END AS cycle
+          FROM users u LEFT JOIN tier_progress p ON p.id=u.id AND p.tier=?
+          WHERE u.id=?`,
+        args: [tier, tier, tier, id],
       })
     ).rows[0];
-    if (tier) {
-      const progress = (
-        await db.execute({
-          sql: "SELECT unlocked,cycle FROM tier_progress WHERE id=? AND tier=?",
+    // One remote round trip for the current journey. Use a read transaction
+    // so completed levels and the active run come from the same snapshot.
+    const args = [id, tier, Number(user.cycle)];
+    const [history, current, awards, balance] = await db.batch(
+      [
+        {
+          sql: "SELECT level,score,stars,elapsed,best_combo_count AS bestCombo FROM runs WHERE user_id=? AND tier=? AND cycle=? AND finished=1 ORDER BY level",
+          args,
+        },
+        {
+          sql: "SELECT id,level,trace,times,pause,revision,started_at AS started FROM runs WHERE user_id=? AND tier=? AND cycle=? AND finished=0 ORDER BY updated_at DESC LIMIT 1",
+          args,
+        },
+        {
+          sql: "SELECT id,name,cycle,issued_at AS issued FROM certificates WHERE user_id=? AND tier=? ORDER BY issued_at DESC",
           args: [id, tier],
-        })
-      ).rows[0];
-      user.unlocked = progress?.unlocked ?? 1;
-      user.cycle = progress?.cycle ?? 1;
-    }
-    const completed = (
-      await db.execute({
-        sql: "SELECT level,score,stars,elapsed,best_combo_count AS bestCombo FROM runs WHERE user_id=? AND tier=? AND cycle=? AND finished=1 ORDER BY level",
-        args: [id, tier, Number(user.cycle)],
-      })
-    ).rows;
-    const active = (
-      await db.execute({
-        sql: "SELECT id,level,trace,times,pause,revision,started_at AS started FROM runs WHERE user_id=? AND tier=? AND cycle=? AND finished=0 ORDER BY updated_at DESC LIMIT 1",
-        args: [id, tier, Number(user.cycle)],
-      })
-    ).rows[0];
-    const certificates = (
-      await db.execute({
-        sql: "SELECT id,name,cycle,issued_at AS issued FROM certificates WHERE user_id=? AND tier=? ORDER BY issued_at DESC",
-        args: [id, tier],
-      })
-    ).rows;
+        },
+        { sql: walletQuery, args: [id] },
+      ],
+      "read",
+    );
+    const active = current.rows[0];
     return {
       ...user,
       unlocked: Number(user.unlocked),
       tier,
       catalogVersion: CATALOG_VERSION,
-      completed,
-      wallet: await walletFor(db, id),
+      completed: history.rows,
+      wallet: walletFrom(balance.rows[0]),
       active: active
         ? {
             ...active,
@@ -192,13 +198,16 @@ export function createApi(db: Client) {
             pause: JSON.parse(String(active.pause)),
           }
         : null,
-      certificates,
+      certificates: awards.rows,
     };
   }
-  async function userFor(req: IncomingMessage) {
-    const token = /\barrowna_session=([a-f0-9]{64})\b/.exec(
+  function sessionToken(req: IncomingMessage) {
+    return /\barrowna_session=([a-f0-9]{64})\b/.exec(
       req.headers.cookie || "",
     )?.[1];
+  }
+  async function userFor(req: IncomingMessage) {
+    const token = sessionToken(req);
     if (!token) return null;
     return (
       (
@@ -231,11 +240,6 @@ export function createApi(db: Client) {
         res.end(JSON.stringify(data));
       };
       try {
-        ready ||= initialize(db).catch((e) => {
-          ready = undefined;
-          throw e;
-        });
-        await ready;
         const method = req.method || "GET",
           route = url.pathname.slice(5),
           mutating = method === "POST";
@@ -246,6 +250,28 @@ export function createApi(db: Client) {
           new URL(req.headers.origin).host !== req.headers.host
         )
           fail(403, "请求来源不匹配");
+        // Missing tier is the original catalog for older clients.
+        const rawTier = url.searchParams.get("tier") ?? "0";
+        const tier = Number(rawTier);
+        if (!isTier(tier) || String(tier) !== rawTier) fail(400, "难度不存在");
+        // Static boards are public. No session or migration is required
+        // for a guest's first paint. Account reads still wait for migration.
+        const guestStart = route === "bootstrap" && !sessionToken(req);
+        if (method === "GET" && (route === "level" || guestStart)) {
+          const id = Number(
+            url.searchParams.get(guestStart ? "level" : "id") ?? 1,
+          );
+          if (!Number.isInteger(id) || id < 1 || id > TOTAL_LEVELS)
+            fail(404, "关卡不存在");
+          const level = getLevel(id, tier);
+          send(guestStart ? { profile: null, level } : level);
+          return true;
+        }
+        ready ||= initialize(db).catch((e) => {
+          ready = undefined;
+          throw e;
+        });
+        await ready;
         if (route === "health" && method === "GET") {
           send({
             ok: true,
@@ -256,10 +282,6 @@ export function createApi(db: Client) {
           });
           return true;
         }
-        // Missing tier is the original catalog for older clients.
-        const rawTier = url.searchParams.get("tier") ?? "0";
-        const tier = Number(rawTier);
-        if (!isTier(tier) || String(tier) !== rawTier) fail(400, "难度不存在");
         const progress = progressSource(tier);
         const ip = String(
           req.headers["x-forwarded-for"] ||
@@ -331,7 +353,7 @@ export function createApi(db: Client) {
           send(await profile(id, tier));
           return true;
         }
-        const user = await userFor(req);
+        const user = route === "leaderboard" ? null : await userFor(req);
         // Resolve the board with the profile in one read. Only /run may
         // create a timed round, after pending local saves have been reconciled.
         if (route === "bootstrap" && method === "GET") {
@@ -358,13 +380,6 @@ export function createApi(db: Client) {
             )
           ).rows;
           send(rows);
-          return true;
-        }
-        if (route === "level" && method === "GET") {
-          const id = Number(url.searchParams.get("id") || 1);
-          if (!Number.isInteger(id) || id < 1 || id > 1000)
-            fail(404, "关卡不存在");
-          send(getLevel(id, tier));
           return true;
         }
         if (!user) fail(401, "请先登录，保存你的云端进度");

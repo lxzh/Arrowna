@@ -93,13 +93,19 @@ export function direction(a: Arrow): Point {
   return [Math.sign(h[0] - b[0]), Math.sign(h[1] - b[1])];
 }
 // Trace validation revisits the same board for each action. Build the
-// occupancy map once per replay, including the arrow itself for self-blocks.
+// occupancy map once per layout, including the arrow itself for self-blocks.
 // Undo changes the removed set only, never the immutable board geometry.
+// The weak key lets the cache release geometry with the level. Generators
+// can replace the arrow array when they shuffle IDs before publication.
+const occupancy = new WeakMap<Arrow[], Map<number, number>>();
 function occupancyFor(level: Level) {
+  const cached = occupancy.get(level.arrows);
+  if (cached) return cached;
   const cells = new Map<number, number>();
   for (const arrow of level.arrows) {
     for (const [x, y] of arrow.points) cells.set(y * level.size + x, arrow.id);
   }
+  occupancy.set(level.arrows, cells);
   return cells;
 }
 

@@ -1,6 +1,11 @@
 import type { PauseClock } from "../shared/pause";
 import type { Wallet } from "../shared/rewards";
-import type { Action, Level, Tier } from "../shared/game";
+import {
+  CATALOG_VERSION,
+  type Action,
+  type Level,
+  type Tier,
+} from "../shared/game";
 export type Certificate = {
   id: string;
   name: string;
@@ -101,5 +106,33 @@ export function tierRoute(route: string, tier: Tier) {
   if (!tier) return route;
   return `${route}${route.includes("?") ? "&" : "?"}tier=${tier}`;
 }
-export const getLevel = (id: number, tier: Tier = 0) =>
-  request<Level>(tierRoute(`level?id=${id}`, tier));
+// Only cache immutable geometry in this tab. Never cache a player's
+// progress, remaining time, or authorization to start a cloud round.
+const boards = new Map<string, Promise<Level>>();
+const boardKey = (id: number, tier: Tier) => tierRoute(`level?id=${id}`, tier);
+function remember(key: string, value: Promise<Level>) {
+  // Two boards per mode on average, including the next puzzle.
+  if (!boards.has(key) && boards.size >= 10)
+    boards.delete(boards.keys().next().value!);
+  boards.set(key, value);
+}
+export function rememberLevel(level: Level, tier: Tier) {
+  if (level.version === CATALOG_VERSION)
+    remember(boardKey(level.id, tier), Promise.resolve(level));
+}
+export function getLevel(id: number, tier: Tier = 0) {
+  const key = boardKey(id, tier);
+  const cached = boards.get(key);
+  if (cached) return cached;
+  // Share in-flight preloads with fast taps. A failed or outdated response
+  // must never prevent a retry, or evict a newer bootstrap result.
+  const pending = request<Level>(key);
+  remember(key, pending);
+  const invalidate = () => {
+    if (boards.get(key) === pending) boards.delete(key);
+  };
+  void pending.then((level) => {
+    if (level?.version !== CATALOG_VERSION || level.id !== id) invalidate();
+  }, invalidate);
+  return pending;
+}

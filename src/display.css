@@ -350,7 +350,10 @@
 /* Dense boards need darkened pastels only on white paper. Keep mistake
    reds and the orange hint separate in both palettes. */
 [data-theme="dark"] .portrait .arrow:not(.arrow-hint, .arrow-missed) > g {
-  filter: none;
+  stroke: currentColor;
+}
+[data-theme="dark"] .portrait .arrow:not(.arrow-hint, .arrow-missed) > g > path:last-child {
+  fill: currentColor;
 }
 [data-theme="dark"] .arrow-hint:not(.arrow-missed) > g {
   stroke: #ff9f42;

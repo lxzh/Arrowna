@@ -2902,7 +2902,11 @@ h1 {
   fill: #e85e0c;
 }
 .portrait .arrow:not(.arrow-hint, .arrow-missed) > g {
-  filter: brightness(.72);
+  /* Tint the paint directly instead of allocating a filter per arrow. */
+  stroke: color-mix(in srgb, currentColor 72%, black);
+}
+.portrait .arrow:not(.arrow-hint, .arrow-missed) > g > path:last-child {
+  fill: color-mix(in srgb, currentColor 72%, black);
 }
 .game-card:fullscreen .portrait {
   width: min(45vh, 80vw);
@@ -2996,4 +3000,24 @@ h1 {
   .daily-entry span {
     display: none;
   }
+}
+
+/* Only a mistaken arrow moves. Stationary paths need no animation context. */
+@media (prefers-reduced-motion: no-preference) {
+  .arrow-shake {
+    animation: arrow-shake 220ms linear;
+  }
+  .toast {
+    animation: toast-in 180ms ease-out, toast-in 180ms ease-in 4020ms reverse forwards;
+  }
+}
+@keyframes arrow-shake {
+  20% { transform: translateX(4px); }
+  40% { transform: translateX(-4px); }
+  60% { transform: translateX(3px); }
+  80% { transform: translateX(-3px); }
+}
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(15px); }
+  to { opacity: 1; transform: translateY(0); }
 }

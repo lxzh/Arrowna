@@ -1,17 +1,18 @@
-import { useEffect, useMemo, useRef } from "react";
-import { animate, motion, usePresence } from "motion/react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { COLORS, direction, type Arrow, type Level } from "../../shared/game";
-import { createArrowFlight } from "../game/arrow-flight";
+import { CELL_SIZE, createArrowFlight } from "../game/arrow-flight";
 // Use the same persistent mistake color in the board and its export.
 export const MISSED_COLOR = "#d45b62";
-export function ArrowPath({
+// Only the arrow whose interaction state changed needs a new SVG tree.
+export const ArrowPath = memo(function ArrowPath({
   arrow,
   level,
   remove,
   highlight,
   missed,
   shaking,
-  reduced,
+  present,
+  onExit,
 }: {
   arrow: Arrow;
   level: Level;
@@ -19,20 +20,16 @@ export function ArrowPath({
   highlight: boolean;
   missed: boolean;
   shaking: boolean;
-  reduced: boolean;
+  present: boolean;
+  onExit: (id: number) => void;
 }) {
-  const [present, safeToRemove] = usePresence();
-  const finishExit = useRef(safeToRemove);
-  useEffect(() => {
-    finishExit.current = safeToRemove;
-  }, [safeToRemove]);
   const body = useRef<SVGPathElement>(null),
     head = useRef<SVGPathElement>(null);
   const flight = useMemo(
       () => createArrowFlight(arrow, level.size, level.height),
       [arrow, level.size, level.height],
     ),
-    initial = flight.frame(0),
+    initial = useMemo(() => flight.frame(0), [flight]),
     [dx, dy] = direction(arrow);
   // Center clipped hints when the player has scrolled to the controls or
   // zoomed in. Leave a visible target in place to avoid moving the board.
@@ -46,38 +43,53 @@ export function ArrowPath({
     )
       head.current.scrollIntoView({ block: "center", inline: "center" });
   }, [highlight, present]);
-  useEffect(() => {
-    const draw = (advance: number) => {
-      const frame = flight.frame(advance);
-      body.current?.setAttribute("d", frame.body);
-      head.current?.setAttribute("d", frame.head);
+  useLayoutEffect(() => {
+    const line = body.current,
+      tip = head.current;
+    if (present || !line || !tip) return;
+    // A single visible dash slides along the extended path. The browser
+    // clips its tail at bends without rebuilding either path every frame.
+    const [x, y] = arrow.points.at(-1)!;
+    const distance = flight.travel;
+    const endX = (x + 1) * CELL_SIZE + dx * distance;
+    const endY = (y + 1) * CELL_SIZE + dy * distance;
+    line.setAttribute("d", initial.body + ` L${endX},${endY}`);
+    line.setAttribute(
+      "stroke-dasharray",
+      `${flight.length} ${distance + flight.length}`,
+    );
+    const start = performance.now();
+    let handle: number;
+    const draw = (now: number) => {
+      const fraction = Math.max(0, now - start) / (flight.duration * 1000);
+      const advance = Math.min(1, fraction) * distance;
+      line.setAttribute("stroke-dashoffset", String(-advance));
+      tip.setAttribute(
+        "transform",
+        `translate(${dx * advance} ${dy * advance})`,
+      );
+      if (fraction < 1) handle = requestAnimationFrame(draw);
+      else onExit(arrow.id);
     };
-    if (present) {
-      draw(0);
-      return;
-    }
-    if (reduced) {
-      finishExit.current?.();
-      return;
-    }
-    // Only the visible geometry remains. Collision and hit testing stop immediately.
-    const animation = animate(0, flight.travel, {
-      duration: flight.duration,
-      ease: "linear",
-      onUpdate: draw,
-      onComplete: () => finishExit.current?.(),
-    });
-    return () => animation.stop();
-  }, [present, flight, reduced]);
+    handle = requestAnimationFrame(draw);
+    // Undo may restore this exact node before its flight has ended.
+    return () => {
+      cancelAnimationFrame(handle);
+      line.setAttribute("d", initial.body);
+      line.removeAttribute("stroke-dasharray");
+      line.removeAttribute("stroke-dashoffset");
+      tip.removeAttribute("transform");
+    };
+  }, [present, arrow, dx, dy, flight, initial, onExit]);
   // Only the shake is transient. The line stays red as it flies out.
   const color = missed ? MISSED_COLOR : COLORS[arrow.color];
   return (
-    <motion.g
+    <g
       role={present ? "button" : undefined}
       tabIndex={present ? 0 : -1}
       aria-hidden={!present}
       aria-label={`箭头 ${arrow.id + 1}，向${dx === 1 ? "右" : dx === -1 ? "左" : dy === 1 ? "下" : "上"}`}
-      className={`arrow ${present && highlight ? "arrow-hint" : ""} ${missed ? "arrow-missed" : ""}`}
+      className={`arrow ${present && shaking ? "arrow-shake" : ""} ${present && highlight ? "arrow-hint" : ""} ${missed ? "arrow-missed" : ""}`}
       style={{ pointerEvents: present ? "auto" : "none" }}
       // Pointer interaction must not leave a focus ring on an SVG path.
       // Tab navigation retains the keyboard focus indicator.
@@ -91,9 +103,6 @@ export function ArrowPath({
           remove(arrow.id);
         }
       }}
-      initial={false}
-      animate={present && shaking ? { x: [0, 4, -4, 3, -3, 0] } : { x: 0 }}
-      transition={{ duration: reduced ? 0 : 0.22 }}
     >
       {present && (
         <path
@@ -104,6 +113,7 @@ export function ArrowPath({
         />
       )}
       <g
+        color={color}
         stroke={color}
         strokeWidth="5.2"
         strokeLinecap="round"
@@ -118,6 +128,6 @@ export function ArrowPath({
           stroke={level.height ? "none" : undefined}
         />
       </g>
-    </motion.g>
+    </g>
   );
-}
+});

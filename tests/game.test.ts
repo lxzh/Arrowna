@@ -1,19 +1,26 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { catalog, getLevel } from "../server/catalog.ts";
+import { getLevel } from "../server/catalog.ts";
 import {
   replay,
   canRemove,
   available,
   scoreFor,
   CATALOG_VERSION,
+  TOTAL_LEVELS,
+  TIERS,
+  isTier,
   type Level,
   type Point,
 } from "../shared/game.ts";
 import { analyzeLevel, solveLevel } from "../server/level-analysis.ts";
+import { createArrowFlight } from "../src/game/arrow-flight.ts";
 import { shapeMask } from "../scripts/lib/shapes.ts";
 import { qualityTarget } from "../server/level-quality.ts";
 test("all 1000 fixed rectangular levels are unique, non-overlapping and solvable", () => {
+  const catalog = Array.from({ length: TOTAL_LEVELS }, (_, i) =>
+    getLevel(i + 1),
+  );
   assert.equal(catalog.length, 1000);
   const fingerprints = new Set<string>();
   for (const level of catalog) {
@@ -98,12 +105,13 @@ test("round expires exactly at 180 seconds", async () => {
 });
 
 test("every extra tier meets its opening, depth, area and arrow budgets", async () => {
-  const { catalogs } = await import("../server/catalog.ts");
   const { tierTarget } = await import("../server/level-quality.ts");
   const layouts = new Set<string>();
-  for (const [tier, levels] of catalogs.entries()) {
+  for (const tier of TIERS.keys()) {
+    assert.ok(isTier(tier));
     const openingCounts = new Set<number>();
-    for (const level of levels) {
+    for (let id = 1; id <= TOTAL_LEVELS; id++) {
+      const level = getLevel(id, tier);
       // Ignore color and serialization order when looking for repeated puzzles.
       const key = level.arrows
         .map((a) => JSON.stringify(a.points))
@@ -119,6 +127,11 @@ test("every extra tier meets its opening, depth, area and arrow budgets", async 
         const { mask, size, height } = shapeMask(level.shape!, level.scale!);
         assert.equal(level.size, size);
         assert.equal(level.height, height);
+        // Filled heads must remain closed on square and rectangular motifs alike.
+        for (const arrow of level.arrows) {
+          const flight = createArrowFlight(arrow, size, height);
+          assert.ok(flight.frame(0).head.endsWith("Z"));
+        }
         const points = level.arrows.flatMap((a) => a.points);
         assert.ok(points.every(([x, y]) => mask[y * size + x] === 1));
         assert.ok(points.length >= mask.reduce((sum, v) => sum + v, 0) * 0.9);

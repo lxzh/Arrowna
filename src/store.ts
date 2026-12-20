@@ -16,7 +16,14 @@ import {
   type Level,
   type Action,
 } from "../shared/game";
-import { getLevel, tierRoute, request, type Profile, ApiError } from "./api";
+import {
+  getLevel,
+  rememberLevel,
+  tierRoute,
+  request,
+  type Profile,
+  ApiError,
+} from "./api";
 export type SyncStatus = "guest" | "saved" | "saving" | "offline" | "conflict";
 type Run = {
   catalogVersion?: number;
@@ -375,7 +382,14 @@ export const useGame = create<Store>()(
           let profile = current.profile;
           if (switching) {
             if (profile) {
-              profile = await request<Profile | null>(tierRoute("me", tier));
+              // Fetch geometry and the destination slot together. Starting
+              // the clock still requires the authoritative run request.
+              const target = await request<{
+                profile: Profile | null;
+                level: Level;
+              }>(tierRoute("bootstrap", tier));
+              profile = target.profile;
+              initial = target.level;
               if (!profile || profile.id !== current.profile?.id)
                 throw Error("请重新登录后切换难度");
               id = Math.min(profile.active?.level || profile.unlocked, 1000);
@@ -391,6 +405,7 @@ export const useGame = create<Store>()(
             slot.guestTrace.length > 0;
           if ((level.version ?? 1) !== CATALOG_VERSION)
             throw Error("服务端关卡尚未更新，请刷新后重试");
+          if (initial === level) rememberLevel(level, tier);
           if (profile) {
             const r = await request<{
               id: string;

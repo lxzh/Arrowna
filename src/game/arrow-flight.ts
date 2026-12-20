@@ -15,14 +15,17 @@ export function arrowHeadPath(head: Point, [dx, dy]: Point, solid = false) {
 export function polylinePath(points: Point[]) {
   return points.map(([x, y], i) => `${i ? "L" : "M"}${x},${y}`).join(" ");
 }
-export function createArrowFlight(arrow: Arrow, size: number, height = size) {
+export function createArrowFlight(arrow: Arrow, size: number, height?: number) {
+  // An explicit height selects filled heads even on square silhouettes.
+  // Use the same rule as the SVG paint and screenshot export.
+  const solid = height !== undefined;
   const points = arrow.points.map(
     ([x, y]) => [x * CELL_SIZE + CELL_SIZE, y * CELL_SIZE + CELL_SIZE] as Point,
   );
   const heading = direction(arrow),
     head = points.at(-1)!,
     // The tail must clear the actual edge even on portrait boards.
-    edge = ((heading[0] ? size : height) + 1) * CELL_SIZE;
+    edge = ((heading[0] ? size : (height ?? size)) + 1) * CELL_SIZE;
   const exitDistance =
     (heading[0] > 0
       ? edge - head[0]
@@ -70,7 +73,7 @@ export function createArrowFlight(arrow: Arrow, size: number, height = size) {
       ];
       return {
         body: polylinePath(body),
-        head: arrowHeadPath(pointAt(tip), heading, height !== size),
+        head: arrowHeadPath(pointAt(tip), heading, solid),
       };
     },
   };

@@ -8,7 +8,7 @@
   },
   "scripts": {
     "dev": "tsx watch server/index.ts",
-    "build": "tsc --noEmit && vite build && tsc -p tsconfig.server.json && node -e \"for (const file of ['levels-extra.json','levels-shapes.json']) require('node:fs').copyFileSync('data/'+file,'dist-server/data/'+file)\"",
+    "build": "tsc --noEmit && vite build && tsc -p tsconfig.server.json && node -e \"require('node:fs').mkdirSync('dist-server/data',{recursive:true}); for (const file of ['levels.json','levels-extra.json','levels-shapes.json']) require('node:fs').copyFileSync('data/'+file,'dist-server/data/'+file)\"",
     "start": "NODE_ENV=production node dist-server/server/index.js",
     "test": "tsx --test tests/*.test.ts",
     "levels:generate": "tsx scripts/generate-levels.ts",
@@ -23,7 +23,6 @@
     "@radix-ui/react-dialog": "^1.1.15",
     "clsx": "^2.1.1",
     "lucide-react": "^0.468.0",
-    "motion": "^12.23.24",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "zustand": "^5.0.8"
