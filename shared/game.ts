@@ -33,13 +33,15 @@ export type GameState = {
   history: number[];
   done: boolean;
 };
-export const CATALOG_VERSION = 6;
-// Beginner boards retain the same arrow IDs across catalogs 2 through 6.
+export const CATALOG_VERSION = 7;
+// Beginner boards retain the same arrow IDs across catalogs 2 through 7.
 // An absent version belongs to the incompatible original catalog.
 export function compatibleCatalog(version: unknown, tier: Tier) {
   return (
     version === CATALOG_VERSION ||
-    (CATALOG_VERSION === 6 &&
+    // Version 7 replaces only the silhouette catalog.
+    (version === 6 && tier !== 4) ||
+    (CATALOG_VERSION === 7 &&
       tier === 0 &&
       (version === 2 || version === 3 || version === 4 || version === 5))
   );

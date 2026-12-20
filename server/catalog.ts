@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import {
   CATALOG_VERSION,
   compatibleCatalog,
+  isTier,
   TOTAL_LEVELS,
   TIERS,
   type Tier,
@@ -20,6 +21,14 @@ export const catalog = (levels as Level[]).map((level) =>
 const extra = JSON.parse(
   readFileSync(new URL("../data/levels-extra.json", import.meta.url), "utf8"),
 ) as Level[][];
+// Rectangular boards retain their serialized IDs. Serve a consistent
+// client version without rewriting unchanged rectangular layouts.
+for (const [index, levels] of extra.entries()) {
+  const tier = index + 1;
+  if (isTier(tier))
+    for (const level of levels)
+      if (compatibleCatalog(level.version, tier)) level.version = CATALOG_VERSION;
+}
 // Keep silhouette releases independent of the rectangular catalogs.
 const shapes = JSON.parse(
   readFileSync(new URL("../data/levels-shapes.json", import.meta.url), "utf8"),

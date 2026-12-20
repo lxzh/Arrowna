@@ -104,6 +104,11 @@ test("accounts, authoritative progress, cross-device resume, ranking, certificat
       });
       assert.equal(staleCatalog.status, 409);
     }
+    // A stale silhouette client must reload before starting a replacement board.
+    assert.equal(
+      (await alice.call("run?tier=4", { level: 1, catalogVersion: 6 })).status,
+      409,
+    );
     const level = getLevel(1),
       solution = solveLevel(level),
       run = (await alice.call("run", { level: 1 })).data;

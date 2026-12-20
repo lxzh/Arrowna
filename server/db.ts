@@ -2,7 +2,12 @@ import { createClient, type Client } from "@libsql/client";
 import { mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { cloudConfig } from "./config.ts";
-import { CATALOG_VERSION, compatibleCatalog } from "../shared/game.ts";
+import {
+  CATALOG_VERSION,
+  compatibleCatalog,
+  TIERS,
+  isTier,
+} from "../shared/game.ts";
 export function database(url?: string) {
   const cloud = url ? null : cloudConfig();
   if (!url && !cloud) {
@@ -85,12 +90,16 @@ CREATE TABLE IF NOT EXISTS catalog_state(id INTEGER PRIMARY KEY CHECK(id=1),vers
     if (!stored || Number(stored.version) < CATALOG_VERSION) {
       // Preserve completed levels, scores, accounts and certificates. Only abandon
       // in-progress traces whose arrow IDs now refer to different puzzles.
-      const keepBeginner = compatibleCatalog(Number(stored?.version), 0);
-      const retired = await tx.execute(
-        keepBeginner
-          ? "UPDATE runs SET finished=-1 WHERE finished=0 AND tier<>0"
-          : "UPDATE runs SET finished=-1 WHERE finished=0",
+      // Apply the same per-tier compatibility rules as guest saves. A direct
+      // upgrade from an older catalog may invalidate several tiers at once.
+      const changed = TIERS.map((_, tier) => tier).filter(
+        (tier) =>
+          isTier(tier) && !compatibleCatalog(Number(stored?.version), tier),
       );
+      const retired = await tx.execute({
+        sql: `UPDATE runs SET finished=-1 WHERE finished=0 AND tier IN (${changed.map(() => "?").join(",")})`,
+        args: changed,
+      });
       console.info("Catalog migration", {
         version: CATALOG_VERSION,
         retired: retired.rowsAffected,

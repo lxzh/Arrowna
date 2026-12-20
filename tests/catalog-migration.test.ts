@@ -112,6 +112,28 @@ test("tier migration preserves a live v2 board and a certificate from the old sc
         ["r", 0],
       ],
     );
+    // A v6 upgrade must preserve a live hard board, even when the player
+    // also has an unfinished silhouette puzzle with the same level number.
+    await db.executeMultiple(`
+      UPDATE catalog_state SET version=6;
+      UPDATE runs SET finished=0 WHERE id='h';
+      INSERT INTO runs(id,user_id,tier,level,cycle,trace,finished,started_at,updated_at)
+        VALUES('s','u',4,42,2,'[7]',0,1234,1240),('w','u',4,41,2,'[6]',1,1234,1240);
+    `);
+    await initialize(db);
+    const migrated = await db.execute(
+      "SELECT id,finished FROM runs ORDER BY id",
+    );
+    assert.deepEqual(
+      migrated.rows.map((row) => [row.id, row.finished]),
+      [
+        ["h", 0],
+        ["m", 1],
+        ["r", 0],
+        ["s", -1],
+        ["w", 1],
+      ],
+    );
     await db.execute("INSERT INTO certificates VALUES('d','u',1,'玩家',200,3)");
     assert.equal(
       (await db.execute("SELECT id FROM certificates WHERE tier=0")).rows[0].id,

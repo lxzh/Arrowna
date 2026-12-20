@@ -122,7 +122,12 @@ test("every extra tier meets its opening, depth, area and arrow budgets", async 
         const points = level.arrows.flatMap((a) => a.points);
         assert.ok(points.every(([x, y]) => mask[y * size + x] === 1));
         assert.ok(points.length >= mask.reduce((sum, v) => sum + v, 0) * 0.9);
-        assert.ok(m.openingMoves >= 2 && m.forks && m.dependencyDepth >= 4);
+        // Limit free exits while retaining branches that force a lane change.
+        assert.ok(m.openingMoves >= 3 && m.openingMoves <= 10);
+        assert.ok(m.productiveOpenings < m.openingMoves);
+        assert.ok(m.forks >= 8 && m.parallelForks >= 3);
+        assert.ok(m.dependencyDepth >= 20 + level.difficulty * 2);
+        assert.ok(m.remoteStops >= 2);
       } else {
         const target = tierTarget(tier, level.difficulty);
         assert.equal(level.size, target.size);

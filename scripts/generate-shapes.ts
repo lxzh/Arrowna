@@ -17,17 +17,32 @@ for (let id = 1; id <= TOTAL_LEVELS; id++) {
   const set = Math.floor((id - 1) / names.length);
   const shape = names[(id - 1 + set * 7) % names.length];
   const difficulty = Math.floor(((id - 1) % 20) / 4);
-  const scale = 19 + Math.floor(set / 4) + difficulty * 2;
-  const { size, height, mask } = shapeMask(shape, scale);
+  // Size by playable area so narrow motifs get enough crossing routes.
+  // Bound the outer grid to keep small screens usable when zoomed.
+  const target = 560 + set * 5 + difficulty * 55;
+  let scale = 27;
+  let board = shapeMask(shape, scale);
+  while (scale < 48 && board.mask.reduce((sum, v) => sum + v, 0) < target)
+    board = shapeMask(shape, ++scale);
+  const { size, height, mask } = board;
   const area = mask.reduce((sum, value) => sum + value, 0);
-  // Pick the densest playable layout. Thin tips and isolated pockets
-  // are especially sensitive to the first few paths.
-  let best = 0;
-  for (let attempt = 0; attempt < 40 && best < area * 0.98; attempt++) {
-    const seed = Math.imul(id * 100 + attempt, 104729);
-    const level = generateCandidate(size, difficulty, seed, 0, height, mask);
+  // Require interlocking parallel paths as well as dense coverage.
+  // Vary path lengths to bridge narrow sections without adding easy exits.
+  const densities = [9, 10, 11, 8, 12];
+  let accepted = false;
+  for (let attempt = 0; attempt < 16384 && !accepted; attempt++) {
+    const seed = Math.imul(id * 16384 + attempt, 104729);
+    const minimum = Math.floor(area / densities[attempt % densities.length]);
+    const level = generateCandidate(
+      size,
+      difficulty,
+      seed,
+      minimum,
+      height,
+      mask,
+    );
     const filled = level.arrows.reduce((sum, a) => sum + a.points.length, 0);
-    if (filled > best) {
+    if (filled >= area * 0.9) {
       // Hide the construction order before measuring route choices.
       level.arrows.sort(
         (a, b) => Math.sin(seed + a.id) - Math.sin(seed + b.id),
@@ -35,9 +50,13 @@ for (let id = 1; id <= TOTAL_LEVELS; id++) {
       level.arrows.forEach((arrow, index) => (arrow.id = index));
       const m = analyzeLevel(level);
       if (
-        m.openingMoves >= 2 &&
-        m.forks &&
-        m.dependencyDepth >= 4 &&
+        m.openingMoves >= 3 &&
+        m.openingMoves <= 10 &&
+        m.productiveOpenings < m.openingMoves &&
+        m.forks >= 8 &&
+        m.parallelForks >= 3 &&
+        m.dependencyDepth >= 20 + difficulty * 2 &&
+        m.remoteStops >= 2 &&
         m.solvable &&
         replay(level, m.solution).done
       ) {
@@ -49,13 +68,12 @@ for (let id = 1; id <= TOTAL_LEVELS; id++) {
           scale,
           version: CATALOG_VERSION,
         };
-        best = filled;
+        accepted = true;
       }
     }
   }
-  if (best < area * 0.9)
-    throw Error(`第 ${id} 关 ${shape} 填充不足 ${best}/${area}`);
-  if (id % 100 === 0) console.info("已校验关卡", id);
+  if (!accepted) throw Error(`第 ${id} 关 ${shape} 未达到难度或覆盖率要求`);
+  if (id % 25 === 0) console.info("已校验关卡", id);
 }
 // Publish only after every board passes replay.
 writeFileSync("data/.shapes.next.json", JSON.stringify(levels));

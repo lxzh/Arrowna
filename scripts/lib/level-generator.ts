@@ -307,12 +307,14 @@ export function generateCandidate(
       // On intersecting rays only the last one can claim the slot.
       for (let n = 1; inside(x + n * u, y + n * v); n++) {
         const cell = (y + n * v) * size + x + n * u;
-        if (occupied[cell] >= 0) {
+        // Gaps transmit the ray but cannot hold either end of a link.
+        if (occupied[cell] >= 0 && (!mask || mask[cell])) {
           blocked = true;
           break;
         }
         if (
           n > 1 &&
+          (!mask || (mask[cell] && mask[cell - v * size - u])) &&
           lastRay[cell] <= a.id + 1 &&
           lastRay[cell - v * size - u] <= a.id + 1
         )
@@ -411,7 +413,8 @@ export function generateCandidate(
       let trigger = Infinity;
       for (let a = x + dx, b = y + dy; inside(a, b); a += dx, b += dy) {
         const owner = occupied[b * size + a];
-        if (owner >= 0 && owner !== i) trigger = Math.min(trigger, owner);
+        if (owner >= 0 && owner !== i && owner < arrows.length)
+          trigger = Math.min(trigger, owner);
       }
       return trigger;
     }

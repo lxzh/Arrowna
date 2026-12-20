@@ -462,7 +462,7 @@ test("guest slots preserve moves, unlocks and deadlines on switching and failed 
   }
 });
 
-for (const version of [2, 3, 4, 5]) {
+for (const version of [2, 3, 4, 5, 6]) {
   test(`v${version} guest slots retain beginner moves and reopen only changed puzzles`, () =>
     verifyGuestUpgrade(version));
 }
@@ -472,9 +472,12 @@ async function verifyGuestUpgrade(guestCatalogVersion: number) {
   const { getLevel } = await import("../server/catalog.ts");
   const original = globalThis.fetch;
   const started = Date.now() - 6000;
+  const changed = guestCatalogVersion === 6 ? 4 : 3;
   globalThis.fetch = async (input) => {
     const url = new URL(String(input), "http://localhost");
-    return Response.json(getLevel(7, url.searchParams.has("tier") ? 3 : 0));
+    return Response.json(
+      getLevel(7, url.searchParams.has("tier") ? changed : 0),
+    );
   };
   try {
     // The same move ID can still exist on the new puzzle but mean something else.
@@ -487,7 +490,7 @@ async function verifyGuestUpgrade(guestCatalogVersion: number) {
     };
     useGame.setState({
       ...slot,
-      slots: { 3: slot },
+      slots: { [changed]: slot },
       tier: 0,
       run: null,
       profile: null,
@@ -496,7 +499,7 @@ async function verifyGuestUpgrade(guestCatalogVersion: number) {
     await useGame.getState().load(7);
     assert.deepEqual(useGame.getState().trace, [0]);
     assert.equal(useGame.getState().guestStarted, started);
-    await useGame.getState().switchTier(3);
+    await useGame.getState().switchTier(changed);
     assert.deepEqual(useGame.getState().trace, []);
     assert.equal(useGame.getState().guestCleared, 6);
     assert.equal(useGame.getState().guestLevel, 7);
