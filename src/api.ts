@@ -50,6 +50,33 @@ export class ApiError extends Error {
   }
 }
 export async function request<T>(route: string, body?: unknown): Promise<T> {
+  // Bound the entire response, including a stalled JSON body. Some embedded
+  // browsers keep a pending read alive even after the transport is aborted.
+  const controller = new AbortController();
+  const limit = route.startsWith("bootstrap?") ? 10000 : 15000;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      console.warn("API timeout", route.split("?")[0]);
+      reject(new ApiError(408, "连接超时，请重试"));
+      controller.abort();
+    }, limit);
+  });
+  try {
+    return await Promise.race([
+      readResponse<T>(route, body, controller.signal),
+      deadline,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function readResponse<T>(
+  route: string,
+  body: unknown,
+  signal: AbortSignal,
+): Promise<T> {
   const response = await fetch(`/api/${route}`, {
     credentials: "same-origin",
     method: body === undefined ? "GET" : "POST",
@@ -62,7 +89,7 @@ export async function request<T>(route: string, body?: unknown): Promise<T> {
       typeof body === "object" &&
       "paused" in body &&
       body.paused === true,
-    signal: AbortSignal.timeout(15000),
+    signal,
   });
   const data = await response.json();
   if (!response.ok)

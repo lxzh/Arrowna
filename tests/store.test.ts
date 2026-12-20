@@ -315,7 +315,8 @@ test("rebuilt catalog never replays legacy guest or account arrow IDs on new puz
   globalThis.fetch = (async (url: unknown, options?: RequestInit) => {
     const route = String(url).split("/api/")[1];
     calls.push(route);
-    if (route === "me") return Response.json(profile);
+    if (route.startsWith("bootstrap?"))
+      return Response.json({ profile, level: getLevel(profile.unlocked) });
     if (route.startsWith("level"))
       return Response.json(getLevel(Number(route.split("=")[1])));
     if (route === "run") {
@@ -508,3 +509,46 @@ async function verifyGuestUpgrade(guestCatalogVersion: number) {
     globalThis.fetch = original;
   }
 }
+
+test("a stalled startup body releases the board and a retry restores the guest slot", async (t) => {
+  const { useGame } = await import("../src/store.ts");
+  const { getLevel } = await import("../server/catalog.ts");
+  const original = globalThis.fetch;
+  const before = useGame.getState();
+  // Simulate headers arriving while the body never resolves, even on abort.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    useGame.setState({
+      tier: 4,
+      guestLevel: 360,
+      guestTrace: [],
+      guestStarted: null,
+      run: null,
+      profile: null,
+      level: null,
+      busy: false,
+    });
+    globalThis.fetch = async () => new Response(new ReadableStream());
+    const pending = useGame.getState().hydrate();
+    await Promise.resolve();
+    t.mock.timers.tick(10000);
+    await pending;
+    assert.equal(useGame.getState().busy, false);
+    assert.match(useGame.getState().error, /超时/);
+
+    // A successful retry must need only one request, with no stale error.
+    const calls: string[] = [];
+    globalThis.fetch = async (input) => {
+      calls.push(String(input));
+      return Response.json({ profile: null, level: getLevel(360, 4) });
+    };
+    await useGame.getState().hydrate();
+    assert.deepEqual(calls, ["/api/bootstrap?level=360&tier=4"]);
+    assert.equal(useGame.getState().level?.id, 360);
+    assert.equal(useGame.getState().error, "");
+    assert.equal(useGame.getState().busy, false);
+  } finally {
+    globalThis.fetch = original;
+    useGame.setState(before);
+  }
+});

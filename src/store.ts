@@ -67,7 +67,12 @@ type Store = GuestSlot & {
   hydrate: () => Promise<void>;
   authenticate: (route: string, body: unknown) => Promise<void>;
   logout: () => Promise<void>;
-  load: (id: number, reset?: boolean, tier?: Tier) => Promise<void>;
+  load: (
+    id: number,
+    reset?: boolean,
+    tier?: Tier,
+    initial?: Level,
+  ) => Promise<void>;
   guestWallet: Wallet;
   checkIn: () => Promise<boolean>;
   revive: () => Promise<void>;
@@ -212,10 +217,19 @@ export const useGame = create<Store>()(
       },
       error: "",
       hydrate: async () => {
+        set({ busy: true, error: "" });
         try {
-          const profile = await request<Profile | null>(
-            tierRoute("me", get().tier),
-          );
+          const { tier, run, guestLevel } = get();
+          // An expired session can still own an unsent trace. Fetch its board
+          // without confusing it with the guest slot on the same device.
+          const fallback =
+            run && compatibleCatalog(run.catalogVersion, tier)
+              ? run.level
+              : guestLevel;
+          const { profile, level: initial } = await request<{
+            profile: Profile | null;
+            level: Level;
+          }>(tierRoute(`bootstrap?level=${fallback}`, tier));
           set({ profile });
           let local = get().run;
           const catalogUpdated =
@@ -225,7 +239,7 @@ export const useGame = create<Store>()(
             local = null;
           }
           if (!profile && local) {
-            const level = await getLevel(local.level, get().tier);
+            const level = initial;
             set({
               level,
               trace: local.trace,
@@ -261,6 +275,9 @@ export const useGame = create<Store>()(
             fresh
               ? Math.min(fresh.active?.level || fresh.unlocked, 1000)
               : get().guestLevel,
+            false,
+            tier,
+            initial,
           );
           if (catalogUpdated)
             set({
@@ -304,7 +321,7 @@ export const useGame = create<Store>()(
         set({ profile: null, run: null, sync: "guest" });
         await get().load(get().guestLevel);
       },
-      load: async (id, reset = false, tier = get().tier) => {
+      load: async (id, reset = false, tier = get().tier, initial) => {
         set({ busy: true });
         try {
           if (
@@ -365,7 +382,9 @@ export const useGame = create<Store>()(
             } else id = slot.guestLevel;
           }
           const selection = { ...slot, slots, tier, profile };
-          const level = await getLevel(id, tier);
+          // Flushing a completed run can advance the unlocked level while
+          // restoring the session. Never pair that new ID with the old board.
+          const level = initial?.id === id ? initial : await getLevel(id, tier);
           const guestUpdated =
             !profile &&
             !compatibleCatalog(slot.guestCatalogVersion, tier) &&

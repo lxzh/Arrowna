@@ -66,6 +66,15 @@ test("accounts, authoritative progress, cross-device resume, ranking, certificat
     assert.equal(auth.status, 200);
     assert.ok(auth.data.id);
     assert.equal(auth.data.unlocked, 1);
+    // Public reads restore the device slot, whereas a signed-in player
+    // always resumes the account's board without starting the round.
+    const guest = await device.call("bootstrap?level=360&tier=4");
+    assert.equal(guest.data.profile, null);
+    assert.equal(guest.data.level.id, 360);
+    assert.ok(guest.data.level.shape);
+    const restored = await alice.call("bootstrap?level=360&tier=4");
+    assert.equal(restored.data.profile.active, null);
+    assert.equal(restored.data.level.id, 1);
     const stored = (await db.execute("SELECT password FROM users")).rows[0];
     assert.ok(!String(stored.password).includes("test-password"));
     assert.equal(

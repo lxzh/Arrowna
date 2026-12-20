@@ -178,6 +178,7 @@ export function createApi(db: Client) {
     ).rows;
     return {
       ...user,
+      unlocked: Number(user.unlocked),
       tier,
       catalogVersion: CATALOG_VERSION,
       completed,
@@ -185,6 +186,7 @@ export function createApi(db: Client) {
       active: active
         ? {
             ...active,
+            level: Number(active.level),
             trace: JSON.parse(String(active.trace)),
             times: JSON.parse(String(active.times)),
             pause: JSON.parse(String(active.pause)),
@@ -330,6 +332,21 @@ export function createApi(db: Client) {
           return true;
         }
         const user = await userFor(req);
+        // Resolve the board with the profile in one read. Only /run may
+        // create a timed round, after pending local saves have been reconciled.
+        if (route === "bootstrap" && method === "GET") {
+          const account = user ? await profile(String(user.id), tier) : null;
+          const id = account
+            ? Math.min(
+                Number(account.active?.level ?? account.unlocked),
+                TOTAL_LEVELS,
+              )
+            : Number(url.searchParams.get("level") ?? 1);
+          if (!Number.isInteger(id) || id < 1 || id > TOTAL_LEVELS)
+            fail(404, "关卡不存在");
+          send({ profile: account, level: getLevel(id, tier) });
+          return true;
+        }
         if (route === "me" && method === "GET") {
           send(user ? await profile(String(user.id), tier) : null);
           return true;

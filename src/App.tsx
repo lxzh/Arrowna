@@ -814,6 +814,7 @@ export default function App() {
               <CloudOff size={17} />
               <span>{game.error}</span>
               <button
+                disabled={game.busy}
                 onClick={() =>
                   safe(
                     game.sync === "conflict"
