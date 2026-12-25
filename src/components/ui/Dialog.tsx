@@ -6,12 +6,15 @@ export function Dialog({
   onOpenChange,
   title,
   description,
+  celebration,
   children,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
   description: string;
+  // Keep effects in the same portal as the dialog in fullscreen mode.
+  celebration?: { artwork: ReactNode; backdrop: ReactNode };
   children: ReactNode;
 }) {
   return (
@@ -19,8 +22,17 @@ export function Dialog({
       <DialogPrimitive.Portal
         container={document.fullscreenElement as HTMLElement | null}
       >
-        <DialogPrimitive.Overlay className="dialog-backdrop" />
-        <DialogPrimitive.Content className="dialog-content">
+        <DialogPrimitive.Overlay
+          className="dialog-backdrop"
+          data-victory={!!celebration}
+        >
+          {celebration?.backdrop}
+        </DialogPrimitive.Overlay>
+        <DialogPrimitive.Content
+          className="dialog-content"
+          data-victory={!!celebration}
+        >
+          {celebration?.artwork}
           <DialogPrimitive.Title className="dialog-title">
             {title}
           </DialogPrimitive.Title>

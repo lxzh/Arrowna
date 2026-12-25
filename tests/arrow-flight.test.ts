@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createArrowFlight } from "../src/game/arrow-flight.ts";
+import { arrowExit, createArrowFlight } from "../src/game/arrow-flight.ts";
 import type { Arrow, Point } from "../shared/game.ts";
 function points(d: string) {
   return [...d.matchAll(/[ML](-?[\d.]+),(-?[\d.]+)/g)].map(
@@ -107,4 +107,61 @@ test("square silhouettes keep closed arrowheads at rest and in flight", () => {
   assert.ok(square.frame(0).head.endsWith("Z"));
   assert.ok(square.frame(18).head.endsWith("Z"));
   assert.ok(!createArrowFlight(arrow, 37).frame(0).head.endsWith("Z"));
+});
+
+test("guides hit the correct SVG edge on all four sides of a portrait board", () => {
+  // The origin lies outside the first grid point. Include that margin at
+  // the far edge even when the silhouette leaves cells empty before it.
+  const arrow = (head: Point): Arrow => ({
+    id: 0,
+    color: 0,
+    points: [[3, 5], head],
+  });
+  assert.deepEqual(arrowExit(arrow([4, 5]), 8, 12), [324, 216]);
+  assert.deepEqual(arrowExit(arrow([2, 5]), 8, 12), [0, 216]);
+  assert.deepEqual(arrowExit(arrow([3, 6]), 8, 12), [144, 468]);
+  assert.deepEqual(arrowExit(arrow([3, 4]), 8, 12), [144, 0]);
+});
+
+test("trail swells behind the tail, rounds corners and clears at the last cell", () => {
+  const arrow: Arrow = {
+    id: 0,
+    color: 0,
+    points: [
+      [0, 0],
+      [2, 0],
+      [2, 2],
+    ],
+  };
+  const flight = createArrowFlight(arrow, 8);
+  const trail = flight.createTrail();
+  // Each pair of semicircles begins at the left edge of its grid point.
+  // Recover center and radius to test timing independently of SVG paint.
+  const pulses = (elapsed: number) =>
+    [...trail.path(elapsed).matchAll(/M([\d.-]+) ([\d.-]+)a([\d.]+)/g)].map(
+      ([, x, y, r]) => [
+        Math.round(Number(x) + Number(r)),
+        Number(y),
+        Number(r),
+      ],
+    );
+  assert.deepEqual(pulses(0), []);
+  assert.deepEqual(pulses(65)[0], [36, 36, 10]);
+  assert.ok(pulses(160)[0][2] < pulses(65)[0][2]);
+  assert.deepEqual(
+    pulses(80).map(([x, y]) => [x, y]),
+    [
+      [36, 36],
+      [72, 36],
+      [108, 36],
+      [108, 72],
+    ],
+  );
+  assert.deepEqual(
+    pulses(flight.duration * 1000)
+      .at(-1)
+      ?.slice(0, 2),
+    [108, 288],
+  );
+  assert.equal(trail.path(trail.end), "");
 });

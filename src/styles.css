@@ -466,6 +466,7 @@ h1 {
   user-select: none;
   -webkit-user-select: none;
   -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
   transform-box: fill-box;
   transform-origin: center;
   outline: none;
@@ -489,6 +490,16 @@ h1 {
   .hint-hand {
     animation: point 0.85s ease-in-out infinite alternate;
   }
+}
+/* Keep guide contrast independent of the selected arrow's pastel color. */
+.arrow-guide {
+  color: #08776d;
+}
+[data-theme="dark"] .arrow-guide {
+  color: #8affd7;
+}
+.flight-dots {
+  opacity: .88;
 }
 .board-corner {
   position: absolute;
@@ -1726,63 +1737,148 @@ h1 {
   gap: 10px;
   margin-top: 30px;
 }
-.win-content {
+/* The burst lives behind the scorecard, so neither taps nor labels
+   compete with falling foil. The full-screen portal owns both layers. */
+.dialog-backdrop[data-victory="true"] {
+  background: #031d20a8;
+}
+.victory-confetti {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.dialog-content[data-victory="true"] {
+  width: min(406px, calc(100vw - 38px));
+  padding: 0;
+  border-radius: 26px;
+  border: 1px solid #a4efd247;
   text-align: center;
+  background: radial-gradient(ellipse 78% 43% at 50% 16%, #238576, #0c4a47 65%, #073338);
+  box-shadow: 0 32px 90px #001c2180;
+  animation: victory-enter 380ms cubic-bezier(.21, 1.4, .42, 1);
 }
-.win-medal {
-  display: grid;
-  place-items: center;
-  background: #f5eed4;
-  border: 1px solid #ece1bb;
-  width: 82px;
-  height: 82px;
+.victory-art {
+  display: block;
+  width: 100%;
+  max-height: 26dvh;
+  margin: 12px auto 0;
+}
+.earned-star {
+  animation: star-arrive 440ms cubic-bezier(.25, 1.65, .48, 1) backwards;
+}
+.star-glint {
+  transform-origin: 224px 57px;
+  animation: star-glint 800ms 550ms both;
+}
+.dialog-content[data-victory="true"] .dialog-title {
+  padding: 0;
+  font-size: clamp(25px, 7vw, 30px);
+  font-weight: 700;
+  letter-spacing: .08em;
+  color: #fffef2;
+  line-height: 1.35;
+}
+.dialog-content[data-victory="true"] .dialog-description {
+  margin: 5px 0 20px;
+  color: #bef2dd;
+  font-size: 13px;
+  font-weight: 500;
+}
+.dialog-content[data-victory="true"] .dialog-close {
+  color: #d2f8e7;
+  background: #ffffff12;
   border-radius: 50%;
-  color: #bea45c;
-  margin: 5px auto 22px;
 }
-.win-stars {
-  display: flex;
-  justify-content: center;
-  gap: 10px;
-  color: #d7bd68;
-  margin-bottom: 27px;
+.win-content {
+  background: var(--surface, #fcfdf8);
+  padding: 24px clamp(18px, 6vw, 32px) 20px;
+  border-radius: 24px 24px 0 0;
 }
-.win-stars > svg:nth-child(2) {
-  margin-top: -8px;
-}
-.win-stats {
-  display: flex;
-  justify-content: center;
-  margin-bottom: 25px;
+.win-stats, .win-detail {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: center;
 }
 .win-stats > span {
-  flex: 1;
   display: flex;
   align-items: center;
   flex-direction: column;
-  gap: 8px;
-  color: #a0ab90;
-  font-size: 9px;
+  gap: 4px;
+  color: #4d6860;
+  font-size: 12px;
 }
 .win-stats > span + span {
   border-left: 1px solid var(--line);
 }
 .win-stats strong {
-  font-family: "Space Grotesk", sans-serif;
-  font-size: 24px;
-  color: #7b9467;
-  font-weight: 500;
+  font: 700 34px/1.1 "Space Grotesk", sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: var(--green);
+}
+.win-detail {
+  padding-top: 16px;
+  margin-top: 18px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.win-detail span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+.win-detail svg {
+  color: var(--green);
 }
 .win-content > .button {
+  margin-top: 21px;
   width: 100%;
-  margin-top: 23px;
+  border-radius: 14px;
+  min-height: 48px;
+  font-size: 16px;
+  font-weight: 600;
+  box-shadow: 0 4px 0 #0d493e;
 }
-.inline-link {
-  font-size: 10px;
-  color: #90a27d;
-  margin-top: 15px;
-  text-decoration: underline;
-  text-underline-offset: 4px;
+.win-content > .button:active {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 #0d493e;
+}
+.win-content :is(.inline-link, .fine-print) {
+  line-height: 1.5;
+  font-size: 12px;
+  margin: 18px 0 0;
+  color: var(--green);
+}
+@keyframes victory-enter {
+  from { opacity: 0; transform: translate(-50%, -45%) scale(.87); }
+  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+@keyframes star-arrive {
+  from { transform: translateY(14px) scale(.1) rotate(-18deg); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+@keyframes star-glint {
+  0%, 100% { transform: scale(0); }
+  45% { transform: scale(1.15); }
+}
+@media (max-height: 610px) {
+  .victory-art { max-height: 16dvh; margin-top: 5px; }
+  .win-content { padding-block: 12px; }
+  .win-detail { padding-top: 9px; margin-top: 10px; }
+  .win-content > .button { margin-top: 12px; }
+  .dialog-content[data-victory="true"] .dialog-description { margin-bottom: 10px; }
+}
+/* Leave the next action and account link on screen in landscape. */
+@media (max-height: 415px) {
+  .dialog-content[data-victory="true"] { max-height: calc(100dvh - 12px); }
+  .dialog-content[data-victory="true"] .dialog-title { font-size: 22px; }
+  .dialog-content[data-victory="true"] .dialog-description { margin: 0 0 5px; }
+  .win-content { padding-block: 9px; }
+  .win-stats strong { font-size: 25px; }
+  .win-content > .button { min-height: 40px; padding: 6px 12px; }
+  .win-content :is(.inline-link, .fine-print) { margin-top: 10px; }
 }
 .lose-content {
   text-align: center;

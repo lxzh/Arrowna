@@ -24,7 +24,8 @@ export const ArrowPath = memo(function ArrowPath({
   onExit: (id: number) => void;
 }) {
   const body = useRef<SVGPathElement>(null),
-    head = useRef<SVGPathElement>(null);
+    head = useRef<SVGPathElement>(null),
+    pulses = useRef<SVGPathElement>(null);
   const flight = useMemo(
       () => createArrowFlight(arrow, level.size, level.height),
       [arrow, level.size, level.height],
@@ -58,17 +59,23 @@ export const ArrowPath = memo(function ArrowPath({
       "stroke-dasharray",
       `${flight.length} ${distance + flight.length}`,
     );
+    // Use the existing flight clock for the dots. Undo and unmount cancel
+    // both effects together, even when several flights overlap.
+    const trail = flight.createTrail();
     const start = performance.now();
     let handle: number;
     const draw = (now: number) => {
-      const fraction = Math.max(0, now - start) / (flight.duration * 1000);
+      const elapsed = Math.max(0, now - start);
+      const fraction = elapsed / (flight.duration * 1000);
+      pulses.current?.setAttribute("d", trail.path(elapsed));
       const advance = Math.min(1, fraction) * distance;
       line.setAttribute("stroke-dashoffset", String(-advance));
       tip.setAttribute(
         "transform",
         `translate(${dx * advance} ${dy * advance})`,
       );
-      if (fraction < 1) handle = requestAnimationFrame(draw);
+      if (fraction < 1 || elapsed < trail.end)
+        handle = requestAnimationFrame(draw);
       else onExit(arrow.id);
     };
     handle = requestAnimationFrame(draw);
@@ -85,6 +92,7 @@ export const ArrowPath = memo(function ArrowPath({
   const color = missed ? MISSED_COLOR : COLORS[arrow.color];
   return (
     <g
+      data-arrow-id={present ? arrow.id : undefined}
       role={present ? "button" : undefined}
       tabIndex={present ? 0 : -1}
       aria-hidden={!present}
@@ -104,6 +112,14 @@ export const ArrowPath = memo(function ArrowPath({
         }
       }}
     >
+      {!present && (
+        <path
+          ref={pulses}
+          className="flight-dots"
+          fill={color}
+          pointerEvents="none"
+        />
+      )}
       {present && (
         <path
           d={initial.body}

@@ -1,5 +1,8 @@
 import { direction, type Arrow, type Point } from "../../shared/game";
 export const CELL_SIZE = 36;
+// Keep the stroke cap off screen after the last playable grid point.
+const exitPadding = 24;
+const pulseRadius = 10;
 export function arrowHeadPath(head: Point, [dx, dy]: Point, solid = false) {
   const [x, y] = head,
     tip = solid ? 15 : 7.5;
@@ -15,6 +18,15 @@ export function arrowHeadPath(head: Point, [dx, dy]: Point, solid = false) {
 export function polylinePath(points: Point[]) {
   return points.map(([x, y], i) => `${i ? "L" : "M"}${x},${y}`).join(" ");
 }
+// A guide and a departing arrow share the same exit, including across
+// gaps in a silhouette. The SVG includes one cell of total margin per axis.
+export function arrowExit(arrow: Arrow, size: number, height = size): Point {
+  const [x, y] = arrow.points.at(-1)!;
+  const [dx, dy] = direction(arrow);
+  if (dx) return [dx > 0 ? (size + 1) * CELL_SIZE : 0, (y + 1) * CELL_SIZE];
+  return [(x + 1) * CELL_SIZE, dy > 0 ? (height + 1) * CELL_SIZE : 0];
+}
+
 export function createArrowFlight(arrow: Arrow, size: number, height?: number) {
   // An explicit height selects filled heads even on square silhouettes.
   // Use the same rule as the SVG paint and screenshot export.
@@ -25,15 +37,9 @@ export function createArrowFlight(arrow: Arrow, size: number, height?: number) {
   const heading = direction(arrow),
     head = points.at(-1)!,
     // The tail must clear the actual edge even on portrait boards.
-    edge = ((heading[0] ? size : (height ?? size)) + 1) * CELL_SIZE;
+    [exitX, exitY] = arrowExit(arrow, size, height);
   const exitDistance =
-    (heading[0] > 0
-      ? edge - head[0]
-      : heading[0] < 0
-        ? head[0]
-        : heading[1] > 0
-          ? edge - head[1]
-          : head[1]) + 24;
+    Math.hypot(exitX - head[0], exitY - head[1]) + exitPadding;
   const distances = [0];
   for (let i = 1; i < points.length; i++)
     distances.push(
@@ -59,10 +65,41 @@ export function createArrowFlight(arrow: Arrow, size: number, height?: number) {
       }
     return points.at(-1)!;
   }
+  // Sample only when a flight actually starts. Every bend is on a cell,
+  // so a fixed arc-length step visits the centers in the order vacated.
+  const duration = Math.max(0.18, travel / 1700);
+  function createTrail() {
+    const dots: Point[] = [];
+    for (let d = 0; d < travel - exitPadding; d += CELL_SIZE)
+      dots.push(pointAt(d));
+    const step = (duration * 1000 * CELL_SIZE) / travel;
+    const lifetime = 260;
+    return {
+      end: (dots.length - 1) * step + lifetime,
+      // One SVG path per moving arrow. Only the short window of live
+      // pulses needs work, independent of the number of grid cells.
+      path(elapsed: number) {
+        const first = Math.max(0, Math.ceil((elapsed - lifetime) / step));
+        const last = Math.min(dots.length - 1, Math.floor(elapsed / step));
+        let path = "";
+        for (let i = first; i <= last; i++) {
+          const [x, y] = dots[i];
+          // A quick swell followed by a slower return exposes the grid dot.
+          const phase = (elapsed - i * step) / lifetime;
+          const radius = pulseRadius * Math.sin(Math.PI * Math.sqrt(phase));
+          const r = Math.round(radius * 10) / 10;
+          if (r > 0)
+            path += `M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0Z`;
+        }
+        return path;
+      },
+    };
+  }
   return {
+    createTrail,
     length,
     travel,
-    duration: Math.max(0.18, travel / 1700),
+    duration,
     frame: (advance: number) => {
       const tail = Math.max(0, Math.min(advance, travel)),
         tip = tail + length;

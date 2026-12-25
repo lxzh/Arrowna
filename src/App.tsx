@@ -68,6 +68,8 @@ import {
   comboLabel,
   HintPointer,
 } from "./components/RoundFeedback";
+import { useArrowGuide, ArrowGuide } from "./components/ArrowGuide";
+import { Confetti, VictoryStars } from "./components/Victory";
 import { ArrowPath, MISSED_COLOR } from "./components/ArrowPath";
 import {
   available,
@@ -79,6 +81,7 @@ import {
   direction,
   replay,
   scoreFor,
+  starsFor,
   type Level,
   type Arrow,
 } from "../shared/game";
@@ -411,6 +414,18 @@ export default function App() {
   }, [state, game.paused, game.timedOut, clock, wallet]);
   const lives = state?.lives ?? 3;
   const hintsLeft = Math.max(0, HINT_LIMIT - (state?.hints ?? 0));
+  const earned = state ? starsFor(state) : 0;
+  // Previewing a direction is independent of the hint budget and scoring.
+  const preview = useArrowGuide(
+    game.level,
+    page === "play" &&
+      modal === null &&
+      !game.busy &&
+      !game.paused &&
+      !game.timedOut &&
+      !!lives &&
+      !state?.done,
+  );
   const bestLabel = comboLabel(state?.combo.best ?? 0);
   const secondsLeft =
     game.deadline === null
@@ -1000,6 +1015,12 @@ export default function App() {
                         }
                         viewBox={`0 0 ${(game.level.size + 1) * CELL_SIZE} ${((game.level.height ?? game.level.size) + 1) * CELL_SIZE}`}
                         aria-label={`第 ${game.level.id} 关箭头棋盘`}
+                        onPointerDownCapture={preview.begin}
+                        onClickCapture={preview.preventMove}
+                        onContextMenu={(event) => {
+                          if ((event.target as Element).closest("[data-arrow-id]"))
+                            event.preventDefault();
+                        }}
                         style={{
                           pointerEvents:
                             game.busy || game.paused || game.timedOut || !lives
@@ -1044,6 +1065,9 @@ export default function App() {
                           fill="url(#dots)"
                         />}
                         {arrows}
+                        {preview.guide && (
+                          <ArrowGuide arrow={preview.guide} level={game.level} />
+                        )}
                         {hint !== null && (
                           <HintPointer id={hint} level={game.level} />
                         )}
@@ -1332,7 +1356,7 @@ export default function App() {
                   <div>
                     <h3>解谜提示</h3>
                     <p>
-                      沿箭头前方追踪阻挡。
+                      长按箭头查看引导线。
                       <br />
                       先解开关键箭头，再逐层打开局面。
                     </p>
@@ -1761,7 +1785,7 @@ export default function App() {
               {
                 n: "01",
                 title: "找到出口",
-                desc: "观察箭头尖端的方向。前方直线上没有其他线条，就能点击消除。",
+                desc: "长按箭头可查看通向边界的引导线，松手收起。前方没有阻挡时，轻点即可消除。",
               },
               {
                 n: "02",
@@ -1915,68 +1939,43 @@ export default function App() {
         onOpenChange={(open) => {
           if (!open) setResultDismissed(true);
         }}
-        title={
-          game.level?.id === 1000
-            ? "一千次突破，你做到了！"
-            : "又解开了一个小小迷局。"
-        }
-        description={
-          game.level?.id === 1000
-            ? "每一次耐心寻找，都让你更靠近答案。"
-            : "给这份小小的专注，一个大大的肯定。"
-        }
+        title={game.level?.id === 1000 ? "千关达成" : "挑战成功"}
+        description={[
+          TIERS[game.tier],
+          `第 ${String(game.level?.id ?? 1).padStart(3, "0")} 关`,
+          game.level?.shape,
+        ].filter(Boolean).join(" · ")}
+        celebration={{
+          artwork: <VictoryStars stars={earned} />,
+          backdrop: <Confetti />,
+        }}
       >
         <div className="win-content">
-          <span className="win-medal">
-            <Trophy size={38} />
-          </span>
-          <div className="win-stars">
-            {[1, 2, 3].map((n) => (
-              <Star
-                key={n}
-                size={30}
-                fill={
-                  n <=
-                  (state?.mistakes === 0 && state?.hints === 0
-                    ? 3
-                    : (state?.mistakes || 0) < 2
-                      ? 2
-                      : 1)
-                    ? "currentColor"
-                    : "none"
-                }
-              />
-            ))}
-          </div>
           <div className="win-stats">
             <span>
-              <strong>
-                +{game.level && state ? scoreFor(game.level, state) : 0}
-              </strong>
+              <strong>+{game.level && state ? scoreFor(game.level, state) : 0}</strong>
               本关积分
             </span>
             <span>
-              <strong>{state?.hints || 0}</strong>使用提示
-            </span>
-            <span>
-              <strong>{state?.mistakes || 0}</strong>失误次数
+              <strong>{state?.combo.best ?? 0}</strong>
+              最高连击
             </span>
           </div>
-          <div className="combo-record">本局{bestLabel}</div>
-          <p className="fine-print">
-            {game.profile
-              ? game.sync === "saved"
-                ? "通关记录已保存，排行榜已更新。"
-                : "正在同步通关记录，请保持连接。"
-              : "当前为访客练习，登录即可开启云端旅程。"}
-          </p>
+          <div className="win-detail">
+            <span><Lightbulb size={15} />提示 {state?.hints ?? 0} 次</span>
+            <span><Heart size={15} />失误 {state?.mistakes ?? 0} 次</span>
+          </div>
           <Button onClick={() => safe(next)} disabled={game.busy}>
             {game.level?.id === 1000 ? "查看通关成就" : "继续下一关"}
             <ArrowRight size={17} />
           </Button>
-          {!game.profile && (
+          {game.profile ? (
+            <p className="fine-print" role="status">
+              {game.sync === "saved" ? "通关记录已保存" : "正在同步通关记录…"}
+            </p>
+          ) : (
             <button className="inline-link" onClick={() => setModal("auth")}>
-              创建账号，保存之后的每一步
+              登录后可保存后续进度
             </button>
           )}
         </div>

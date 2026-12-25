@@ -9,3 +9,4 @@ data/*.sqlite*
 .vercel/
 artifacts/
 images/
+production/

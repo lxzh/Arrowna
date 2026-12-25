@@ -231,7 +231,7 @@
   background: var(--accent);
 }
 [data-theme="dark"] :is(.topbar, .sidebar, .game-card, .mobile-nav,
-  .content-card, .progress-card, .ranking-card, .dialog-content, .game-footnote,
+  .content-card, .progress-card, .ranking-card, .dialog-content:where(:not([data-victory="true"])), .game-footnote,
   .little-note, .certificate-panel) {
   background: var(--surface);
   border-color: var(--line);
@@ -300,7 +300,7 @@
   background: var(--raised);
   color: var(--ink);
 }
-[data-theme="dark"] :is(.notice, .tip-card, .tip-icon, .win-medal, .hint-control .control-icon, .diff-2) {
+[data-theme="dark"] :is(.notice, .tip-card, .tip-icon, .hint-control .control-icon, .diff-2) {
   background: #393328;
   border-color: #554833;
   color: #f5cc80;
@@ -325,7 +325,7 @@
 [data-theme="dark"] .control-badge {
   border-color: var(--surface);
 }
-[data-theme="dark"] .dialog-backdrop {
+[data-theme="dark"] .dialog-backdrop:not([data-victory="true"]) {
   background: #030909a6;
 }
 [data-theme="dark"] .board-overlay {
